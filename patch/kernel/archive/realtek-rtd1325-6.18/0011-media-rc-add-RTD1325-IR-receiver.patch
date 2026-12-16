@@ -1,0 +1,2233 @@
+diff --git a/drivers/media/rc/Kconfig b/drivers/media/rc/Kconfig
+index 0a8aeaf..6b28064 100644
+--- a/drivers/media/rc/Kconfig
++++ b/drivers/media/rc/Kconfig
+@@ -477,3 +477,5 @@ source "drivers/media/rc/img-ir/Kconfig"
+ endif #RC_DEVICES
+ 
+ endif #RC_CORE
++
++source "drivers/media/rc/rtk-ir/Kconfig"
+diff --git a/drivers/media/rc/Makefile b/drivers/media/rc/Makefile
+index 2bca6f7..d264221 100644
+--- a/drivers/media/rc/Makefile
++++ b/drivers/media/rc/Makefile
+@@ -54,3 +54,5 @@ obj-$(CONFIG_RC_ATI_REMOTE) += ati_remote.o
+ obj-$(CONFIG_RC_LOOPBACK) += rc-loopback.o
+ obj-$(CONFIG_RC_ST) += st_rc.o
+ obj-$(CONFIG_RC_XBOX_DVD) += xbox_remote.o
++
++obj-$(CONFIG_IR_RTK) += rtk-ir/
+diff --git a/drivers/media/rc/keymaps/Makefile b/drivers/media/rc/keymaps/Makefile
+index d045726..0ee3803 100644
+--- a/drivers/media/rc/keymaps/Makefile
++++ b/drivers/media/rc/keymaps/Makefile
+@@ -104,6 +104,7 @@ obj-$(CONFIG_RC_MAP) += \
+ 			rc-purpletv.o \
+ 			rc-pv951.o \
+ 			rc-rc6-mce.o \
++			rc-realtek-dhc.o \
+ 			rc-real-audio-220-32-keys.o \
+ 			rc-reddo.o \
+ 			rc-siemens-gigaset-rc20.o \
+diff --git a/drivers/media/rc/keymaps/rc-realtek-dhc.c b/drivers/media/rc/keymaps/rc-realtek-dhc.c
+new file mode 100644
+index 0000000..b542927
+--- /dev/null
++++ b/drivers/media/rc/keymaps/rc-realtek-dhc.c
+@@ -0,0 +1,204 @@
++// SPDX-License-Identifier: GPL-2.0+
++// Keytable for realtek_dhc Remote Controller
++//
++// keymap imported from ir-keymaps.c
++//
++// Copyright (c) 2020 by Simon Hsu
++
++#include <media/rc-map.h>
++#include <linux/module.h>
++
++static struct rc_map_table realtek_dhc[] = {
++	// address 0xDF
++	{ 0xDF1C, KEY_POWER },
++	{ 0xDF4B, KEY_VIDEO_PREV },
++	{ 0xDF4F, KEY_VIDEO_NEXT },
++	{ 0xDF01, KEY_PLAY },
++	{ 0xDF5F, KEY_F14 },
++	{ 0xDF5D, KEY_VOLUMEUP },
++	{ 0xDF5C, KEY_VOLUMEDOWN },
++	{ 0xDF42, KEY_HOME },
++	{ 0xDF0A, KEY_BACK },
++	{ 0xDF47, KEY_LEFT },
++	{ 0xDF1A, KEY_UP },
++	{ 0xDF07, KEY_RIGHT },
++	{ 0xDF48, KEY_DOWN },
++	{ 0xDF06, KEY_ENTER },
++	{ 0xDF03, BTN_MOUSE },
++	{ 0xDF18, KEY_MENU },
++	{ 0xDF54, KEY_1 },
++	{ 0xDF16, KEY_2 },
++	{ 0xDF15, KEY_3 },
++	{ 0xDF50, KEY_4 },
++	{ 0xDF12, KEY_5 },
++	{ 0xDF11, KEY_6 },
++	{ 0xDF4C, KEY_7 },
++	{ 0xDF0E, KEY_8 },
++	{ 0xDF0D, KEY_9 },
++	{ 0xDF0C, KEY_0 },
++	{ 0xDF41, KEY_MUTE },
++	{ 0xDF10, KEY_BACKSPACE },
++
++	// address 0x1FE
++	{ 0x1FE40, KEY_POWER },
++	{ 0x1FE44, KEY_BLUE },
++	{ 0x1FE55, KEY_REWIND },
++	{ 0x1FE5A, KEY_PLAY },
++	{ 0x1FE52, KEY_STOP },
++	{ 0x1FE54, KEY_FASTFORWARD },
++	{ 0x1FE43, KEY_F14 },
++	{ 0x1FE0F, KEY_F15 },
++	{ 0x1FE10, KEY_VOLUMEDOWN },
++	{ 0x1FE18, KEY_VOLUMEUP },
++	{ 0x1FE11, KEY_HOME },
++	{ 0x1FE19, KEY_BACK },
++	{ 0x1FE51, KEY_LEFT },
++	{ 0x1FE16, KEY_UP },
++	{ 0x1FE50, KEY_RIGHT },
++	{ 0x1FE1A, KEY_DOWN },
++	{ 0x1FE13, KEY_ENTER },
++	{ 0x1FE4C, KEY_MENU },
++	{ 0x1FE00, BTN_MOUSE },
++	{ 0x1FE4E, KEY_1 },
++	{ 0x1FE0D, KEY_2 },
++	{ 0x1FE0C, KEY_3 },
++	{ 0x1FE4A, KEY_4 },
++	{ 0x1FE09, KEY_5 },
++	{ 0x1FE08, KEY_6 },
++	{ 0x1FE46, KEY_7 },
++	{ 0x1FE05, KEY_8 },
++	{ 0x1FE04, KEY_9 },
++	{ 0x1FE01, KEY_0 },
++	{ 0x1FE41, KEY_MUTE },
++	{ 0x1FE42, KEY_BACKSPACE },
++	{ 0x1FEF5, KEY_F21 },
++	{ 0x1FE5E, KEY_PAGEUP },
++	{ 0x1FE5C, KEY_PAGEDOWN },
++	{ 0x1FEF1, KEY_RED },
++	{ 0x1FEF2, KEY_GREEN },
++	{ 0x1FEF3, KEY_YELLOW },
++	{ 0x1FEF4, KEY_YELLOW },
++
++	// address 0x20DF
++	{ 0x20DF5A, KEY_F18 },
++	{ 0x20DF56, KEY_F19 },
++	{ 0x20DF51, KEY_F20 },
++	{ 0x20DF0D, KEY_F12 },
++
++	// address 0x807F
++	{ 0x807F18, KEY_POWER },
++	{ 0x807F32, KEY_TV },
++	{ 0x807F05, KEY_RED },
++	{ 0x807F09, KEY_GREEN },
++	{ 0x807F42, KEY_YELLOW },
++	{ 0x807F43, KEY_BLUE },
++	{ 0x807F4F, KEY_REWIND },
++	{ 0x807F55, KEY_PLAY },
++	{ 0x807F16, KEY_FASTFORWARD },
++	{ 0x807F4E, KEY_PROG1 },
++	{ 0x807F4A, KEY_PROG2 },
++	{ 0x807F4D, KEY_UP },
++	{ 0x807F48, KEY_DOWN },
++	{ 0x807F0E, KEY_RIGHT },
++	{ 0x807F0C, KEY_LEFT },
++	{ 0x807F4C, KEY_ENTER },
++	{ 0x807F57, KEY_BACK },
++	{ 0x807F14, KEY_HOME },
++	{ 0x807F66, KEY_APPSELECT },
++	{ 0x807F4B, KEY_VOLUMEDOWN },
++	{ 0x807F49, KEY_VOLUMEUP },
++	{ 0x807F74, KEY_ASSISTANT },
++	{ 0x807F0D, KEY_MUTE },
++	{ 0x807F59, KEY_CHANNELUP },
++	{ 0x807F5F, KEY_CHANNELDOWN },
++	{ 0x807F0B, BTN_MOUSE },
++	{ 0x807F21, KEY_1 },
++	{ 0x807F22, KEY_2 },
++	{ 0x807F23, KEY_3 },
++	{ 0x807F24, KEY_4 },
++	{ 0x807F25, KEY_5 },
++	{ 0x807F26, KEY_6 },
++	{ 0x807F27, KEY_7 },
++	{ 0x807F28, KEY_8 },
++	{ 0x807F29, KEY_9 },
++	{ 0x807F20, KEY_0 },
++	{ 0x807F5A, KEY_SELECT },
++	{ 0x807F30, KEY_LAST },
++	{ 0x807F58, KEY_CYCLEWINDOWS },
++	{ 0x807F56, KEY_OPTION },
++	{ 0x807F54, KEY_INFO },
++	{ 0x807F17, KEY_STOP },
++	{ 0x807F08, KEY_PREVIOUS },
++	{ 0x807F77, KEY_E },
++
++	// address 0x8877
++	{ 0x887721, KEY_POWER },
++	{ 0x887760, KEY_SELECT },
++	{ 0x887701, KEY_1 },
++	{ 0x887702, KEY_2 },
++	{ 0x887703, KEY_3 },
++	{ 0x887704, KEY_4 },
++	{ 0x887705, KEY_5 },
++	{ 0x887706, KEY_6 },
++	{ 0x887707, KEY_7 },
++	{ 0x887708, KEY_8 },
++	{ 0x887709, KEY_9 },
++	{ 0x88770A, KEY_0 },
++	{ 0x887758, KEY_SUBTITLE },
++	{ 0x887729, KEY_INFO },
++	{ 0x88774B, KEY_RED },
++	{ 0x88774A, KEY_GREEN },
++	{ 0x887749, KEY_YELLOW },
++	{ 0x88774C, KEY_BLUE },
++	{ 0x887774, KEY_BOOKMARKS },
++	{ 0x887759, KEY_PROG3 },
++	{ 0x887746, KEY_ASSISTANT },
++	{ 0x88770F, KEY_SETUP },
++	{ 0x887710, KEY_SETUP },
++	{ 0x887715, KEY_UP },
++	{ 0x887716, KEY_DOWN },
++	{ 0x887717, KEY_LEFT },
++	{ 0x887718, KEY_RIGHT },
++	{ 0x887719, KEY_ENTER },
++	{ 0x887748, KEY_BACK },
++	{ 0x887747, KEY_HOME },
++	{ 0x887732, KEY_PROG4 },
++	{ 0x887723, KEY_VOLUMEUP },
++	{ 0x887724, KEY_VOLUMEDOWN },
++	{ 0x887725, KEY_MUTE },
++	{ 0x887733, KEY_CHANNELUP },
++	{ 0x887734, KEY_CHANNELDOWN },
++	{ 0x887764, KEY_PROG2 },
++	{ 0x887763, KEY_PROG1 },
++	{ 0x887767, KEY_Q },
++	{ 0x887768, KEY_W },
++	{ 0x887773, KEY_R },
++	{ 0x88771F, KEY_T },
++	{ 0x887769, KEY_Y },
++	{ 0x887770, KEY_U },
++};
++
++static struct rc_map_list realtek_dhc_map = {
++	.map = {
++		.scan     = realtek_dhc,
++		.size     = ARRAY_SIZE(realtek_dhc),
++		.rc_proto = RC_PROTO_NECX,
++		.name     = RC_MAP_REALTEK_DHC,
++	}
++};
++
++static int __init init_rc_map_realtek_dhc(void)
++{
++	return rc_map_register(&realtek_dhc_map);
++}
++
++static void __exit exit_rc_map_realtek_dhc(void)
++{
++	rc_map_unregister(&realtek_dhc_map);
++}
++
++module_init(init_rc_map_realtek_dhc)
++module_exit(exit_rc_map_realtek_dhc)
++
++MODULE_LICENSE("GPL");
++MODULE_AUTHOR("Simon Hsu <simon_hsu@realtek.com>");
+diff --git a/drivers/media/rc/rtk-ir/Kconfig b/drivers/media/rc/rtk-ir/Kconfig
+new file mode 100644
+index 0000000..090cc10
+--- /dev/null
++++ b/drivers/media/rc/rtk-ir/Kconfig
+@@ -0,0 +1,71 @@
++# SPDX-License-Identifier: GPL-2.0-only
++config IR_RTK
++	tristate "Realtek IR remote control"
++	depends on RC_CORE
++	help
++	   Say Y if you want to use the IR remote control available
++	   on REALTEK family SoCs.
++
++	   To compile this driver as a module, choose M here: the
++	   module will be called rtk-ir.
++
++config IR_RTK_HW
++	bool "Hardware decoder"
++	depends on IR_RTK
++	help
++	   Say Y here to enable the hardware decode driver which decodes the IR
++	   signals in hardware. This is more reliable, consumes less processing
++	   power since only a single interrupt is received for each scancode,
++	   and allows an IR scancode to be used as a wake event.
++
++config IR_RTK_HW_NEC
++	bool "NEC protocol"
++	depends on IR_RTK_HW
++
++config IR_RTK_HW_RSTEP
++	bool "RSTEP protocol"
++	depends on IR_RTK_HW
++
++config IR_RTK_HW_XMP
++	bool "XMP protocol"
++	depends on IR_RTK_HW
++
++config IR_RTK_HW_SKY
++	bool "SKY protocol"
++	depends on IR_RTK_HW
++
++config IR_RTK_HW1
++	bool "Seconde Hardware decoder"
++	depends on IR_RTK
++	help
++	   Say Y here to enable the second hardware decode driver which decodes
++	   the IR signals in hardware. This is more reliable, consumes less
++	   processing power since only a single interrupt is received for each
++	   scancode, and allows an IR scancode to be used as a wake event.
++
++config IR_RTK_HW1_NEC
++	bool "NEC protocol"
++	depends on IR_RTK_HW1
++
++config IR_RTK_HW1_RSTEP
++	bool "RSTEP protocol"
++	depends on IR_RTK_HW1
++
++config IR_RTK_HW1_XMP
++	bool "XMP protocol"
++	depends on IR_RTK_HW1
++
++config IR_RTK_HW1_SKY
++	bool "SKY protocol"
++	depends on IR_RTK_HW1
++
++config IR_RTK_RAW
++	bool "Raw decoder"
++	depends on IR_RTK
++	help
++	   Say Y here to enable the raw mode driver which passes raw IR signal
++	   changes to the IR raw decoders for software decoding. This is much
++	   less reliable (due to lack of timestamps) and consumes more
++	   processing power than using hardware decode, but can be useful for
++	   testing, debug, and to make more protocols available.
++
+diff --git a/drivers/media/rc/rtk-ir/Makefile b/drivers/media/rc/rtk-ir/Makefile
+new file mode 100644
+index 0000000..a110abf
+--- /dev/null
++++ b/drivers/media/rc/rtk-ir/Makefile
+@@ -0,0 +1,11 @@
++# SPDX-License-Identifier: GPL-2.0
++rtk-ir-y			:= rtk-ir-core.o \
++					rtk-ir-nec.o \
++					rtk-ir-rstep.o \
++					rtk-ir-xmp.o \
++					rtk-ir-sky.o
++rtk-ir-$(CONFIG_IR_RTK_RAW)	+= rtk-ir-raw.o
++rtk-ir-$(CONFIG_IR_RTK_HW)	+= rtk-ir-hw.o
++rtk-ir-$(CONFIG_IR_RTK_HW1)	+= rtk-ir-hw1.o
++
++obj-$(CONFIG_IR_RTK)		+= rtk-ir.o
+diff --git a/drivers/media/rc/rtk-ir/rtk-ir-core.c b/drivers/media/rc/rtk-ir/rtk-ir-core.c
+new file mode 100644
+index 0000000..f0d1fcf
+--- /dev/null
++++ b/drivers/media/rc/rtk-ir/rtk-ir-core.c
+@@ -0,0 +1,527 @@
++// SPDX-License-Identifier: GPL-2.0-or-later
++/*
++ * Driver for Realtek IR Receiver Controller
++ *
++ * Copyright (C) 2020 Simon Hsu <simon_hsu@realtek.com>
++ */
++
++#include <linux/proc_fs.h>
++#include <linux/seq_file.h>
++#include <linux/suspend.h>
++#include <linux/platform_device.h>
++#include <linux/of.h>
++#include <linux/module.h>
++#include <linux/of_platform.h>
++#include <linux/clk.h>
++#include <linux/reset.h>
++#include <linux/interrupt.h>
++
++#include <linux/regmap.h>
++#include <linux/mfd/syscon.h>
++#include "rtk-ir.h"
++
++#define RTK_IR_DEV "rtk-ir"
++
++#define MOUSE_DEFAULT_DISTANCE	2
++#define MOUSE_DEFAULT_SPEED	6
++
++static const struct of_device_id rtk_ir_match[] = {
++	{ .compatible = "realtek,rtk-ir" },
++	{},
++};
++MODULE_DEVICE_TABLE(of, rtk_ir_match);
++
++static irqreturn_t rtk_ir_irq(int irq, void *dev_id)
++{
++	struct rtk_ir __maybe_unused *ir = (struct rtk_ir *)dev_id;
++
++	rtk_ir_isr_hw(ir);
++	rtk_ir_isr_hw1(ir);
++	rtk_ir_isr_raw(ir);
++
++	return IRQ_HANDLED;
++}
++
++static int rtk_ir_wakeup_key_handle(struct rtk_ir *ir)
++{
++	struct rc_dev *rc = ir->hw.rc;
++	struct rc_map *map = &rc->rc_map;
++
++	struct rtk_ir_hw_decoder *dec = ir->hw.dec;
++	struct rtk_ir_scancode_req request = {0};
++
++	unsigned int i, j, val;
++
++	regmap_read(ir->iso, 0x65c, &val);
++	dec->scancode(&request, val);
++	for (i = 0; i < map->len; i++)
++		if (request.scancode == (map->scan + i)->scancode)
++			break;
++
++	if (i < map->len)
++		regmap_write(ir->iso, 0x65c, (map->scan + i)->keycode);
++
++	if (i == map->len)
++		for (j = 0; j < map->len; j++)
++			if (KEY_POWER == (map->scan + j)->keycode) {
++				request.scancode = (map->scan + j)->scancode;
++				break;
++			}
++	return 0;
++}
++
++static int rtk_ir_key_event(struct notifier_block *notifier,
++			    unsigned long pm_event,
++			    void *unused)
++{
++	struct rtk_ir *ir = container_of(notifier, struct rtk_ir, pm_notifier);
++	struct device *dev = ir->dev;
++	struct rc_dev *rc = ir->hw.rc;
++	struct rc_map *map = &rc->rc_map;
++	struct pm_dev_param *node;
++	bool sendKeyEvent = false;
++	unsigned int wakeup_event, i = 0, j = 0, val, nf_code;
++
++	if (pm_event == PM_SUSPEND_PREPARE)
++		return 0;
++
++	node = rtk_pm_get_param(PM);
++	if (!node)
++		return NOTIFY_DONE;
++	wakeup_event = *((unsigned int *) node->data);
++
++	/* error handling */
++	if (wakeup_event >= MAX_EVENT) {
++		dev_err(dev, "Bad wakeup event value %d !\n", wakeup_event);
++		return NOTIFY_DONE;
++	}
++
++	if (node->dev_pm_triggered == 0x0)
++		return NOTIFY_DONE;
++
++	/* after resume */
++	switch (wakeup_event) {
++	case ALARM_EVENT:
++		sendKeyEvent = false;
++		break;
++	case TIMER_EVENT:
++		sendKeyEvent = false;
++		break;
++	default:
++		sendKeyEvent = true;
++		break;
++	}
++
++	if (sendKeyEvent) {
++		struct rtk_ir_hw_decoder *dec = ir->hw.dec;
++		struct rtk_ir_scancode_req request = {0};
++
++		regmap_read(ir->iso, 0x65c, &val);
++		regmap_read(ir->iso, 0x650, &nf_code);
++		dev_info(dev, "Wakeup entire android src %d, 0x%x, %d\n", wakeup_event, val, nf_code);
++		request.protocol = map->rc_proto;
++		dec->scancode(&request, val);
++
++		if (wakeup_event == IR_EVENT) {
++			for (i = 0; i < map->len; i++)
++				if (request.scancode == (map->scan + i)->scancode)
++					break;
++		} else if (wakeup_event == GPIO_EVENT && nf_code == 25856) {
++			// KEY_PROG1: Netflix Button
++			for (j = 0; j < map->len; j++)
++				if (KEY_PROG1 == (map->scan + j)->keycode){
++					request.scancode = (map->scan + j)->scancode;
++					break;
++				}
++		} else {
++			for (j = 0; j < map->len; j++)
++				if (KEY_POWER == (map->scan + j)->keycode){
++					request.scancode = (map->scan + j)->scancode;
++					break;
++				}
++		}
++
++		if (wakeup_event == IR_EVENT) {
++			pr_err("[IRDA_RESUME][%s] Scan code: 0x%x\n", __func__, request.scancode);
++			rc_keydown(rc, map->rc_proto, request.scancode, 0);
++		} else if (wakeup_event == GPIO_EVENT) {
++			pr_err("[GPIO_RESUME][%s] Scan code: 0x%x\n", __func__, request.scancode);
++			rc_keydown(rc, map->rc_proto, request.scancode, 0);
++		} else if (wakeup_event == CEC_EVENT) {
++			pr_err("[CEC_RESUME][%s] Scan code: 0x%x\n", __func__, request.scancode);
++			rc_keydown(rc, map->rc_proto, request.scancode, 0);
++		} else if (wakeup_event == HIFI_EVENT){
++			pr_err("[HIFI_RESUME][%s] Scan code: 0x%x\n", __func__, request.scancode);
++			rc_keydown(rc, map->rc_proto, request.scancode, 0);
++		}
++	}
++
++	node->dev_pm_triggered = 0x0;
++
++	return NOTIFY_DONE;
++}
++
++static void rtk_ir_get_wakeinfo(struct rtk_ir_hw *hw, struct ipc_shm_irda *data,
++				unsigned int keycode, unsigned int *custcode)
++{
++	struct rc_dev *rc = hw->rc;
++	struct rc_map *map = &rc->rc_map;
++	struct irda_wake_up_key *tbl;
++	struct rtk_ir_wakeinfo info;
++	int i, j, idx;
++	int check_custcode = 0;
++
++	for (j = 0; j < MAX_KEY_TBL; j++)
++		if (custcode[j] != 0)
++			check_custcode = 1;
++
++	for (i = 0; i < map->len; i++) {
++		if (keycode != (map->scan + i)->keycode && keycode != 0xffffffff)
++			continue;
++
++		info.protocol = map->rc_proto;
++		if (keycode == 0xffffffff)
++			hw->dec->wakeinfo(&info, keycode);
++		else
++			hw->dec->wakeinfo(&info, (map->scan + i)->scancode);
++
++		if (check_custcode) {
++			for (j = 0; j < MAX_KEY_TBL; j++)
++				if (info.addr == custcode[j])
++					break;
++			if (j == MAX_KEY_TBL)
++				continue;
++		}
++
++		for (j = 0; j < MAX_KEY_TBL; j++) {
++			tbl = data->key_tbl + j;
++			idx = htonl(tbl->wakeup_keynum);
++			if (idx != 0 && info.addr != htonl(tbl->cus_code))
++				continue;
++
++			if (idx == 0) {
++				tbl->cus_code = htonl(info.addr);
++				tbl->cus_mask = htonl(info.addr_msk);
++			}
++			tbl->scancode_mask = htonl(info.scancode_msk);
++			tbl->wakeup_scancode[idx++] = htonl(info.scancode);
++			tbl->wakeup_keynum = htonl(idx);
++
++			pr_info("irda wake-tbl : [%d, %d] = 0x%x, 0x%x\n",
++				j, idx-1, info.scancode, info.addr);
++
++			if (keycode == 0xffffffff)
++				return;
++			break;
++		}
++	}
++	return;
++}
++
++static void rtk_ir_set_wakeup(struct rtk_ir *ir)
++{
++	struct device *dev = ir->dev;
++	struct device_node *np = dev->of_node;
++	struct ipc_shm_irda *pcpu_data = &ir->pcpu_data;
++	unsigned int keycode[MAX_WAKEUP_CODE];
++	unsigned int custcode[MAX_KEY_TBL] = {0};
++	int i, num;
++
++	num = of_property_count_u32_elems(np, "wakeup-custcode");
++	if (num > 0) {
++		if (num > MAX_KEY_TBL)
++			num = MAX_KEY_TBL;
++		of_property_read_u32_array(np, "wakeup-custcode", custcode, num);
++	}
++
++	num = of_property_count_u32_elems(np, "wakeup-key");
++	if (num < 0) {
++		num = 1;
++		keycode[0] = KEY_POWER;
++	} else {
++		if (num > MAX_WAKEUP_CODE)
++			num = MAX_WAKEUP_CODE;
++		of_property_read_u32_array(np, "wakeup-key", keycode, num);
++	}
++
++	if (ir->hw.rc) {
++		for (i = 0; i < num; i++)
++			rtk_ir_get_wakeinfo(&ir->hw, pcpu_data, keycode[i], custcode);
++		pcpu_data->dev_count++;
++	}
++
++	if (ir->hw1.rc) {
++		for (i = 0; i < num; i++)
++			rtk_ir_get_wakeinfo(&ir->hw1, pcpu_data, keycode[i], custcode);
++		pcpu_data->dev_count++;
++	}
++
++	ir->pm_param.dev = ir->dev;
++	ir->pm_param.dev_type = IRDA;
++	ir->pm_param.data = pcpu_data;
++
++	rtk_pm_add_list(&ir->pm_param);
++}
++
++static ssize_t show_mouse_speed(struct device *dev,
++				struct device_attribute *attr, char *buf)
++{
++	struct rtk_ir *ir = dev_get_drvdata(dev);
++	unsigned int ret;
++
++	mutex_lock(&ir->mouse_lock);
++	ret = sprintf(buf, "mouse speed: %d\n", ir->mouse_speed);
++	mutex_unlock(&ir->mouse_lock);
++
++	return ret;
++}
++
++static ssize_t store_mouse_speed(struct device *dev,
++				 struct device_attribute *attr,
++				 const char *buf, size_t count)
++{
++	struct rtk_ir *ir = dev_get_drvdata(dev);
++	unsigned int ret;
++
++	mutex_lock(&ir->mouse_lock);
++	ret = kstrtouint(buf, 0, (unsigned int *)&ir->mouse_speed);
++	mutex_unlock(&ir->mouse_lock);
++
++	ret = ret ? -EINVAL : count;
++	return ret;
++}
++
++static ssize_t show_mouse_distance(struct device *dev,
++				   struct device_attribute *attr, char *buf)
++{
++	struct rtk_ir *ir = dev_get_drvdata(dev);
++	unsigned int ret;
++
++	mutex_lock(&ir->mouse_lock);
++	ret = sprintf(buf, "mouse distance: %d\n", ir->mouse_distance);
++	mutex_unlock(&ir->mouse_lock);
++
++	return ret;
++}
++
++static ssize_t store_mouse_distance(struct device *dev,
++				    struct device_attribute *attr,
++				    const char *buf, size_t count)
++{
++	struct rtk_ir *ir = dev_get_drvdata(dev);
++	unsigned int ret;
++
++	mutex_lock(&ir->mouse_lock);
++	ret = kstrtouint(buf, 0, (unsigned int *)&ir->mouse_distance);
++	mutex_unlock(&ir->mouse_lock);
++
++	ret = ret ? -EINVAL : count;
++	return ret;
++}
++
++DEVICE_ATTR(mouse_speed, 0664, show_mouse_speed, store_mouse_speed);
++DEVICE_ATTR(mouse_distance, 0664, show_mouse_distance, store_mouse_distance);
++
++static void register_ir_sysfs(struct device *dev)
++{
++	device_create_file(dev, &dev_attr_mouse_distance);
++	device_create_file(dev, &dev_attr_mouse_speed);
++}
++
++static int rtk_ir_probe(struct platform_device *pdev)
++{
++	struct device *dev = &pdev->dev;
++	struct resource *res;
++	struct rtk_ir *ir;
++	struct input_dev *mouse_dev;
++	int ret;
++	unsigned int wake_event;
++
++	ir = devm_kzalloc(dev, sizeof(*ir), GFP_KERNEL);
++	if (!ir)
++		return -ENOMEM;
++
++	ir->dev = dev;
++	ir->clk = devm_clk_get(dev, "irda");
++	if (IS_ERR(ir->clk)) {
++		dev_err(dev, "failed to get ir clock.\n");
++		return PTR_ERR(ir->clk);
++	}
++	ir->rsts = devm_reset_control_array_get_optional_shared(dev);
++	if (IS_ERR(ir->rsts)) {
++		dev_err(dev, "failed to get ir reset.\n");
++		return PTR_ERR(ir->rsts);
++	}
++
++	res = platform_get_resource(pdev, IORESOURCE_MEM, 0);
++	ir->base = devm_ioremap_resource(dev, res);
++	if (IS_ERR(ir->base))
++		return PTR_ERR(ir->base);
++
++	ir->iso = syscon_regmap_lookup_by_phandle(dev->of_node, "syscon");
++	if (IS_ERR(ir->iso)) {
++		dev_err(dev, "failed to remap iso regs\n");
++		return PTR_ERR(ir->iso);
++	}
++
++	/*
++	 * Mainline bring-up: the ISO clock/reset providers are not ported
++	 * yet, so enable the misc_ir gate and deassert the IR reset here.
++	 */
++	regmap_update_bits(ir->iso, 0x8c, BIT(7), BIT(7));
++	regmap_update_bits(ir->iso, 0x88, BIT(1), BIT(1));
++	udelay(20);
++
++	platform_set_drvdata(pdev, ir);
++
++	ir->irq = platform_get_irq(pdev, 0);
++	if (ir->irq < 0)
++		return -ENODEV;
++
++	ret = devm_request_irq(dev, ir->irq, rtk_ir_irq, 0, RTK_IR_DEV, ir);
++	if (ret) {
++		dev_err(dev, "failed request irq\n");
++		return -EINVAL;
++	}
++
++	if (clk_prepare_enable(ir->clk)) {
++		dev_err(dev, "try to enable ir_clk failed\n");
++		return -EINVAL;
++	}
++	reset_control_deassert(ir->rsts);
++
++#if IS_ENABLED(CONFIG_IR_RTK_HW)
++	if (rtk_ir_hw_probe(ir)) {
++		dev_err(dev, "ir hw probe fail");
++		goto err_probe_fail;
++	}
++#endif
++#if IS_ENABLED(CONFIG_IR_RTK_HW1)
++	if (rtk_ir_hw1_probe(ir)) {
++		dev_err(dev, "ir hw1 probe fail");
++		goto err_probe_fail;
++	}
++#endif
++#if IS_ENABLED(CONFIG_IR_RTK_RAW)
++	if (rtk_ir_raw_probe(ir)) {
++		dev_err(dev, "ir raw probe fail");
++		goto err_probe_fail;
++	}
++#endif
++
++	if (of_property_read_u32(dev->of_node, "wake-event", &wake_event))
++		wake_event = 1;
++
++	if (wake_event) {
++		dev_info(dev, "add pm notifier for send wake event\n");
++		ir->pm_notifier.notifier_call = rtk_ir_key_event;
++		ret = register_pm_notifier(&ir->pm_notifier);
++		if (ret) {
++			dev_err(dev, "error registering pm notifier(%d)\n", ret);
++			goto err_probe_fail;
++		}
++	}
++
++	mouse_dev = input_allocate_device();
++	if (!mouse_dev) {
++		dev_err(dev, "ir mouse input device alloc fail");
++		goto err_probe_fail;
++	}
++
++	ir->mouse_dev = mouse_dev;
++	input_set_drvdata(mouse_dev, ir);
++	mouse_dev->evbit[0] = BIT_MASK(EV_KEY) | BIT_MASK(EV_REL);
++	mouse_dev->keybit[BIT_WORD(BTN_MOUSE)] = BIT_MASK(BTN_LEFT) |
++		BIT_MASK(BTN_RIGHT) | BIT_MASK(BTN_SIDE) | BIT_MASK(BTN_EXTRA);
++	mouse_dev->relbit[0] = BIT_MASK(REL_X) | BIT_MASK(REL_Y);
++	mouse_dev->name = "rtk-ir-mouse";
++	mouse_dev->phys = "rtk-ir-mouse/mouse0";
++
++	ret = input_register_device(mouse_dev);
++	if (ret) {
++		dev_err(dev, "can't register mouse input\n");
++		input_free_device(mouse_dev);
++		goto err_probe_fail;
++	}
++	ir->mouse_dev = mouse_dev;
++
++	rtk_ir_set_wakeup(ir);
++	rtk_ir_wakeup_key_handle(ir);
++
++	mutex_init(&ir->mouse_lock);
++	ir->mouse_distance = MOUSE_DEFAULT_DISTANCE;
++	ir->mouse_speed = MOUSE_DEFAULT_SPEED;
++	dev_info(dev, "default mouse distace: %d, speed: %d\n",
++		 ir->mouse_distance, ir->mouse_speed);
++
++	register_ir_sysfs(dev);
++
++	return 0;
++
++err_probe_fail:
++	return -1;
++}
++
++static void rtk_ir_remove(struct platform_device *pdev)
++{
++	device_remove_file(&pdev->dev, &dev_attr_mouse_distance);
++	device_remove_file(&pdev->dev, &dev_attr_mouse_speed);
++}
++
++#ifdef CONFIG_PM
++static int rtk_ir_suspend(struct device *dev)
++{
++	struct rtk_ir __maybe_unused *ir = dev_get_drvdata(dev);
++
++	rtk_ir_hw_suspend(ir);
++	rtk_ir_hw1_suspend(ir);
++
++	return 0;
++}
++
++static int rtk_ir_resume(struct device *dev)
++{
++	struct rtk_ir __maybe_unused *ir = dev_get_drvdata(dev);
++
++	rtk_ir_hw_resume(ir);
++	rtk_ir_hw1_resume(ir);
++
++	return 0;
++}
++
++static void rtk_ir_shutdown(struct platform_device *pdev)
++{
++	rtk_ir_suspend(&pdev->dev);
++}
++
++static const struct dev_pm_ops rtk_irda_pm_ops = {
++	.suspend = rtk_ir_suspend,
++	.resume = rtk_ir_resume,
++};
++
++#else
++
++static const struct dev_pm_ops rtk_irda_pm_ops = {};
++
++#endif
++
++static struct platform_driver rtk_ir_driver = {
++	.probe          = rtk_ir_probe,
++	.remove         = rtk_ir_remove,
++	.driver = {
++		.name = RTK_IR_DEV,
++		.of_match_table = rtk_ir_match,
++#ifdef CONFIG_PM
++		.pm = &rtk_irda_pm_ops,
++#endif /* CONFIG_PM */
++	},
++#ifdef CONFIG_PM
++	.shutdown = rtk_ir_shutdown,
++#endif /* CONFIG_PM */
++};
++
++module_platform_driver(rtk_ir_driver);
++
++MODULE_DESCRIPTION("Realtek IR Receiver Controller Driver");
++MODULE_AUTHOR("Simon Hsu <simon_hsu@realtek.com>");
++MODULE_LICENSE("GPL");
+diff --git a/drivers/media/rc/rtk-ir/rtk-ir-hw.c b/drivers/media/rc/rtk-ir/rtk-ir-hw.c
+new file mode 100644
+index 0000000..9f0d6b9
+--- /dev/null
++++ b/drivers/media/rc/rtk-ir/rtk-ir-hw.c
+@@ -0,0 +1,293 @@
++// SPDX-License-Identifier: GPL-2.0-or-later
++/*
++ * Driver for Realtek IR HW Receiver Controller
++ *
++ * Copyright (C) 2020 Simon Hsu <simon_hsu@realtek.com>
++ */
++
++#include <linux/proc_fs.h>
++#include <linux/seq_file.h>
++#include <linux/suspend.h>
++#include <linux/platform_device.h>
++#include <linux/module.h>
++#include <linux/of.h>
++#include <linux/io.h>
++#include <linux/of_platform.h>
++#include "rtk-ir.h"
++
++#define RTK_IR_HW "rtk-ir-hw"
++
++static struct rtk_ir_hw_decoder *rtk_ir_hw_decoders = {
++#ifdef CONFIG_IR_RTK_HW_NEC
++	&rtk_ir_nec,
++#endif
++#ifdef CONFIG_IR_RTK_HW_RSTEP
++	&rtk_ir_rstep,
++#endif
++#ifdef CONFIG_IR_RTK_HW_XMP
++	&rtk_ir_xmp,
++#endif
++#ifdef CONFIG_IR_RTK_HW_SKY
++	&rtk_ir_sky,
++#endif
++};
++
++static void rtk_ir_hw_init(struct rtk_ir *ir)
++{
++	struct rtk_ir_hw_decoder *dec = ir->hw.dec;
++	struct rc_dev *rc = ir->hw.rc;
++	void __iomem *base = ir->base;
++	unsigned int ldr_p, ldr_s, mod, one, zero, repeat;
++	unsigned int val;
++
++	if (dec->init)
++		dec->init(dec);
++
++	if (rc->rc_map.rc_proto == RC_PROTO_XMP) {
++		writel(0x1a, base + IR_SF);
++		writel(0x10001, base + IR_PER);
++		writel(0x2ee0, base + IR_DPIR);
++		writel(0x11d89385, base + IRCOMCAST_TIMING);
++	} else {
++		writel((dec->sr * 27 - 1), base + IR_SF);
++
++		ldr_p = (dec->timings.ldr.pulse * dec->unit) / (4 * dec->sr);
++		ldr_p = ldr_p * dec->tolerance / 100;
++		ldr_s = (dec->timings.ldr.space * dec->unit) / (4 * dec->sr);
++		ldr_s = ldr_s * dec->tolerance / 100;
++		mod = (dec->unit / dec->sr) * dec->tolerance / 100;
++		zero = (dec->timings.s00.space * dec->unit) / dec->sr;
++		zero = zero * dec->tolerance / 100;
++		one = (dec->timings.s01.space * dec->unit) / dec->sr;
++		one = one * dec->tolerance / 100;
++		repeat = (dec->rtimings.ldr.space * dec->unit) / (4 * dec->sr);
++		repeat = repeat * dec->tolerance / 100;
++
++		val = (ldr_p & 0xff) << 24 | (mod & 0xff) << 16 |
++			(zero & 0xff) << 8 | (one & 0xff);
++
++		writel(val, base + IR_PSR);
++
++		val = 1 << 16 | (repeat & 0xff) << 8 | (ldr_s & 0xff);
++		writel(val, base + IR_PER);
++
++		writel(dec->timings.ft_min / dec->sr, base + IR_DPIR);
++		if (rc->rc_map.rc_proto == RC_PROTO_RC6_0)
++			writel(0x123, base + IR_CTRL_RC6);
++	}
++	val = readl(base + IR_CR) & RAW_MASK;
++	val |= dec->hw_set;
++	writel(val, base + IR_CR);
++}
++
++void rtk_ir_hw_suspend(struct rtk_ir *ir)
++{
++	void __iomem *base = ir->base;
++
++	writel((readl(base + IR_CR) & ~IRIE), base + IR_CR);
++
++	while (readl(base + IR_SR) & IR_DVF) {
++		writel((IR_DVF | IR_REPEAT), base + IR_SR);
++		readl(base + IR_RP);
++	}
++}
++
++void rtk_ir_hw_resume(struct rtk_ir *ir)
++{
++	void __iomem *base = ir->base;
++
++	while (readl(base + IR_SR) & IR_DVF) {
++		writel((IR_DVF | IR_REPEAT), base + IR_SR);
++		readl(base + IR_RP);
++	}
++
++	writel((readl(base + IR_CR) | IRIE), base + IR_CR);
++}
++
++static int ir_map_cmp(const void *key, const void *elt)
++{
++	const u64 *scancode = key;
++	const struct rc_map_table *e = elt;
++
++	if (*scancode < e->scancode)
++		return -1;
++	else if (*scancode > e->scancode)
++		return 1;
++	return 0;
++}
++
++void *binary_search(const void *key, const void *base, size_t num,
++		    size_t size, cmp_func_t cmp)
++{
++	const char *pivot;
++	int result;
++
++	while (num > 0) {
++		pivot = base + (num >> 1) * size;
++		result = cmp(key, pivot);
++
++		if (result == 0)
++			return (void *)pivot;
++
++		if (result > 0) {
++			base = pivot + size;
++			num--;
++		}
++		num >>= 1;
++	}
++
++	return NULL;
++}
++
++static unsigned int ir_lookup_by_scancode(const struct rc_map *rc_map,
++					  u64 scancode)
++{
++	struct rc_map_table *res;
++
++	res = binary_search(&scancode, rc_map->scan, rc_map->len,
++			    sizeof(struct rc_map_table), ir_map_cmp);
++	if (!res)
++		return -1U;
++	else
++		return res - rc_map->scan;
++}
++
++static void rtk_ir_hw_report(struct rtk_ir *ir,
++			     struct rtk_ir_scancode_req *request,
++			     unsigned int data)
++{
++	struct rtk_ir_hw_decoder *dec = ir->hw.dec;
++	struct rc_dev *rc = ir->hw.rc;
++	struct rc_map *map = &rc->rc_map;
++	unsigned int index, keycode, i;
++	int code, value;
++
++	if (!dec->scancode(request, data))
++		return;
++
++	index = ir_lookup_by_scancode(map, request->scancode);
++	keycode = index < map->len ? map->scan[index].keycode : KEY_RESERVED;
++
++	if (keycode == BTN_LEFT) {
++		if (!request->repeat) {
++			ir->mouse_mode ^= 1;
++			dev_info(ir->dev, "mouse_mode = %d\n", ir->mouse_mode);
++			return;
++		}
++	}
++
++	if (ir->mouse_mode) {
++		mutex_lock(&ir->mouse_lock);
++		switch (keycode) {
++		case KEY_ENTER:
++			input_report_key(ir->mouse_dev, BTN_LEFT, 1);
++			input_sync(ir->mouse_dev);
++			input_report_key(ir->mouse_dev, BTN_LEFT, 0);
++			input_sync(ir->mouse_dev);
++			mutex_unlock(&ir->mouse_lock);
++			return;
++		case KEY_UP:
++			code = REL_Y;
++			value = -ir->mouse_distance;
++			break;
++		case KEY_DOWN:
++			code = REL_Y;
++			value = ir->mouse_distance;
++			break;
++		case KEY_LEFT:
++			code = REL_X;
++			value = -ir->mouse_distance;
++			break;
++		case KEY_RIGHT:
++			code = REL_X;
++			value = ir->mouse_distance;
++			break;
++		default:
++			mutex_unlock(&ir->mouse_lock);
++			goto keydown;
++		}
++
++		dev_info(ir->dev, "mouse_mode code: 0x%x, value: %d, distace: %d, speed: %d\n",
++			 code, value, ir->mouse_distance, ir->mouse_speed);
++		for (i = 0; i < ir->mouse_speed; i++) {
++			input_report_rel(ir->mouse_dev, code, value);
++			input_sync(ir->mouse_dev);
++		}
++		mutex_unlock(&ir->mouse_lock);
++		return;
++	}
++
++keydown:
++	if (request->repeat)
++		rc_repeat(rc);
++	else
++		rc_keydown(rc, request->protocol, request->scancode,
++			   request->toggle);
++}
++
++void rtk_ir_isr_hw(struct rtk_ir *ir)
++{
++	struct rtk_ir_hw_decoder *dec = ir->hw.dec;
++	struct rc_dev *rc = ir->hw.rc;
++	struct rtk_ir_scancode_req request;
++	void __iomem *base = ir->base;
++	unsigned int repeat = 0, data;
++
++	data = readl(base + IR_SR);
++	if (!(data & IR_DVF))
++		return;
++	if (data & IR_REPEAT)
++		repeat = 1;
++
++	writel((IR_DVF | IR_REPEAT), base + IR_SR);
++	data = readl(base + IR_RP);
++
++	dev_info(ir->dev, "scancode = 0x%x\n", data);
++
++	request.protocol = rc->rc_map.rc_proto;
++	request.toggle = 0;
++	if (!dec->scancode)
++		return;
++
++	request.last_scancode = rc->last_scancode;
++	request.repeat = repeat;
++	rtk_ir_hw_report(ir, &request, data);
++}
++
++int rtk_ir_hw_probe(struct rtk_ir *ir)
++{
++	struct device *dev = ir->dev;
++	struct device_node *dn = dev->of_node;
++	struct rc_dev *rc;
++	const char *map_name;
++	int ret;
++
++	rc = devm_rc_allocate_device(dev, RC_DRIVER_SCANCODE);
++	if (!rc) {
++		dev_err(dev, "failed to allocate device\n");
++		return -ENOMEM;
++	}
++
++	rc->priv = ir;
++	rc->device_name = RTK_IR_HW;
++	rc->input_phys = RTK_IR_HW "/input0";
++	rc->dev.parent = dev;
++	rc->driver_name = RTK_IR_HW;
++	rc->timeout = MS_TO_US(10);
++
++	map_name = of_get_property(dn, "hw,rc-map-name", NULL);
++	rc->map_name = map_name ?: RC_MAP_EMPTY;
++
++	ret = devm_rc_register_device(dev, rc);
++	if (ret) {
++		dev_err(dev, "failed to register rc device\n");
++		return ret;
++	}
++
++	ir->hw.rc = rc;
++	ir->hw.dec = rtk_ir_hw_decoders;
++
++	rtk_ir_hw_init(ir);
++
++	return 0;
++}
+diff --git a/drivers/media/rc/rtk-ir/rtk-ir-hw.h b/drivers/media/rc/rtk-ir/rtk-ir-hw.h
+new file mode 100644
+index 0000000..97f8275
+--- /dev/null
++++ b/drivers/media/rc/rtk-ir/rtk-ir-hw.h
+@@ -0,0 +1,92 @@
++/* SPDX-License-Identifier: GPL-2.0-or-later */
++/*
++ * Realtek IR Hardware Decoder Controller.
++ *
++ * Copyright (C) 2020 Simon Hsu <simon_hsu@realtek.com>
++ */
++
++#ifndef _RTK_IR_HW_H_
++#define _RTK_IR_HW_H_
++
++struct rtk_ir;
++
++struct ir_symbol_timing {
++	unsigned short pulse;
++	unsigned short space;
++};
++
++struct ir_timings {
++	struct ir_symbol_timing ldr, s00, s01, s10, s11;
++	unsigned int ft_min;
++};
++
++struct rtk_ir_scancode_req {
++	enum rc_proto protocol;
++	unsigned int scancode;
++	unsigned int last_scancode;
++	unsigned char toggle;
++	unsigned char repeat;
++	unsigned int repeat_time;
++};
++
++struct rtk_ir_wakeinfo {
++	enum rc_proto protocol;
++	unsigned int addr;
++	unsigned int addr_msk;
++	unsigned int scancode;
++	unsigned int scancode_msk;
++};
++
++struct rtk_ir_hw_decoder {
++	u64		type;
++	unsigned int	tolerance;
++	unsigned int	unit;
++	unsigned int	sr;
++	unsigned int	hw_set;
++	unsigned int	repeat_time;
++	unsigned int	last_raw;
++
++	struct ir_timings timings;
++	struct ir_timings rtimings;
++
++	int (*scancode)(struct rtk_ir_scancode_req *reqest, unsigned int raw);
++	int (*wakeinfo)(struct rtk_ir_wakeinfo *info, unsigned int scancode);
++	void (*init)(struct rtk_ir_hw_decoder *dec);
++	void (*uninit)(struct rtk_ir_hw_decoder *dec);
++};
++
++struct rtk_ir_hw {
++	struct rc_dev *rc;
++	struct rtk_ir_hw_decoder *dec;
++};
++
++extern struct rtk_ir_hw_decoder rtk_ir_nec;
++extern struct rtk_ir_hw_decoder rtk_ir_rstep;
++extern struct rtk_ir_hw_decoder rtk_ir_xmp;
++extern struct rtk_ir_hw_decoder rtk_ir_sky;
++
++#ifdef CONFIG_IR_RTK_HW
++void rtk_ir_hw_suspend(struct rtk_ir *ir);
++void rtk_ir_hw_resume(struct rtk_ir *ir);
++void rtk_ir_isr_hw(struct rtk_ir *ir);
++int rtk_ir_hw_probe(struct rtk_ir *ir);
++#else
++#define rtk_ir_hw_suspend(x) (void)0
++#define rtk_ir_hw_resume(x) (void)0
++#define rtk_ir_isr_hw(x) (void)0
++#define rtk_ir_hw_probe(x) -1
++#endif
++
++#ifdef CONFIG_IR_RTK_HW1
++void rtk_ir_hw1_suspend(struct rtk_ir *ir);
++void rtk_ir_hw1_resume(struct rtk_ir *ir);
++void rtk_ir_isr_hw1(struct rtk_ir *ir);
++int rtk_ir_hw1_probe(struct rtk_ir *ir);
++#else
++#define rtk_ir_hw1_suspend(x) (void)0
++#define rtk_ir_hw1_resume(x) (void)0
++#define rtk_ir_isr_hw1(x) (void)0
++#define rtk_ir_hw1_probe(x) -1
++#endif
++
++#endif /* _RTK_IR_HW_H_ */
+diff --git a/drivers/media/rc/rtk-ir/rtk-ir-hw1.c b/drivers/media/rc/rtk-ir/rtk-ir-hw1.c
+new file mode 100644
+index 0000000..aa74785
+--- /dev/null
++++ b/drivers/media/rc/rtk-ir/rtk-ir-hw1.c
+@@ -0,0 +1,186 @@
++// SPDX-License-Identifier: GPL-2.0-or-later
++/*
++ * Driver for Realtek IR HW Receiver Controller
++ *
++ * Copyright (C) 2020 Simon Hsu <simon_hsu@realtek.com>
++ */
++
++#include <linux/proc_fs.h>
++#include <linux/seq_file.h>
++#include <linux/suspend.h>
++#include <linux/platform_device.h>
++#include <linux/module.h>
++#include <linux/of.h>
++#include <linux/io.h>
++#include <linux/of_platform.h>
++#include "rtk-ir.h"
++
++#define RTK_IR_HW1 "rtk-ir-hw1"
++#define HW1_BASE	0x80
++
++static struct rtk_ir_hw_decoder *rtk_ir_hw1_decoders = {
++#ifdef CONFIG_IR_RTK_HW1_NEC
++	&rtk_ir_nec,
++#endif
++#ifdef CONFIG_IR_RTK_HW1_RSTEP
++	&rtk_ir_rstep,
++#endif
++#ifdef CONFIG_IR_RTK_HW1_XMP
++	&rtk_ir_xmp,
++#endif
++#ifdef CONFIG_IR_RTK_HW1_SKY
++	&rtk_ir_sky,
++#endif
++};
++
++static void rtk_ir_hw1_init(struct rtk_ir *ir)
++{
++	struct rtk_ir_hw_decoder *dec = ir->hw1.dec;
++	struct rc_dev *rc = ir->hw1.rc;
++	void __iomem *base = ir->base + HW1_BASE;
++	unsigned int ldr_p, ldr_s, mod, one, zero, repeat;
++	unsigned int val;
++
++	if (dec->init)
++		dec->init(dec);
++
++	if (rc->rc_map.rc_proto == RC_PROTO_XMP) {
++		writel(0x1a, base + IR_SF);
++		writel(0x10001, base + IR_PER);
++		writel(0x2ee0, base + IR_DPIR);
++		writel(0x11d89385, base + IRCOMCAST1_TIMING);
++	} else {
++		writel((dec->sr * 27 - 1), base + IR_SF);
++
++		ldr_p = (dec->timings.ldr.pulse * dec->unit) / (4 * dec->sr);
++		ldr_p = ldr_p * dec->tolerance / 100;
++		ldr_s = (dec->timings.ldr.space * dec->unit) / (4 * dec->sr);
++		ldr_s = ldr_s * dec->tolerance / 100;
++		mod = (dec->unit / dec->sr) * dec->tolerance / 100;
++		zero = (dec->timings.s00.space * dec->unit) / dec->sr;
++		zero = zero * dec->tolerance / 100;
++		one = (dec->timings.s01.space * dec->unit) / dec->sr;
++		one = one * dec->tolerance / 100;
++		repeat = (dec->rtimings.ldr.space * dec->unit) / (4 * dec->sr);
++		repeat = repeat * dec->tolerance / 100;
++
++		val = (ldr_p & 0xff) << 24 | (mod & 0xff) << 16 |
++			(zero & 0xff) << 8 | (one & 0xff);
++
++		writel(val, base + IR_PSR);
++
++		val = 1 << 16 | (repeat & 0xff) << 8 | (ldr_s & 0xff);
++		writel(val, base + IR_PER);
++
++		writel(dec->timings.ft_min / dec->sr, base + IR_DPIR);
++		if (rc->rc_map.rc_proto == RC_PROTO_RC6_0)
++			writel(0x123, base + IR_CTRL_RC6);
++	}
++	val = readl(base + IR_CR) & RAW_MASK;
++	val |= dec->hw_set;
++	writel(val, base + IR_CR);
++}
++
++void rtk_ir_hw1_suspend(struct rtk_ir *ir)
++{
++	void __iomem *base = ir->base + HW1_BASE;
++
++	writel((readl(base + IR_CR) & ~IRIE), base + IR_CR);
++
++	while (readl(base + IR_SR) & IR_DVF) {
++		writel((IR_DVF | IR_REPEAT), base + IR_SR);
++		readl(base + IR_RP);
++	}
++}
++
++void rtk_ir_hw1_resume(struct rtk_ir *ir)
++{
++	void __iomem *base = ir->base + HW1_BASE;
++
++	while (readl(base + IR_SR) & IR_DVF) {
++		writel((IR_DVF | IR_REPEAT), base + IR_SR);
++		readl(base + IR_RP);
++	}
++
++	writel((readl(base + IR_CR) | IRIE), base + IR_CR);
++}
++
++void rtk_ir_isr_hw1(struct rtk_ir *ir)
++{
++	struct rtk_ir_hw_decoder *dec = ir->hw1.dec;
++	struct rc_dev *rc = ir->hw1.rc;
++	struct rtk_ir_scancode_req request;
++	void __iomem *base = ir->base + HW1_BASE;
++	unsigned int repeat = 0, data;
++
++	data = readl(base + IR_SR);
++	if (!(data & IR_DVF))
++		return;
++	if (data & IR_REPEAT)
++		repeat = 1;
++
++	writel((IR_DVF | IR_REPEAT), base + IR_SR);
++	data = readl(base + IR_RP);
++
++	dev_info(ir->dev, "scancode 0x%x\n", data);
++
++	if (repeat) {
++		rc_repeat(ir->hw1.rc);
++		return;
++	}
++
++	request.protocol = rc->rc_map.rc_proto;
++	request.toggle = 0;
++	if (!dec->scancode)
++		return;
++
++	request.last_scancode = rc->last_scancode;
++	request.repeat = 0;
++	request.repeat_time = dec->repeat_time;
++	if(dec->scancode(&request, data)) {
++		if (request.repeat)
++			rc_repeat(ir->hw1.rc);
++		else
++			rc_keydown(ir->hw1.rc, request.protocol, request.scancode,
++				   request.toggle);
++		dec->last_raw = data;
++	}
++}
++
++int rtk_ir_hw1_probe(struct rtk_ir *ir)
++{
++	struct device *dev = ir->dev;
++	struct device_node *dn = dev->of_node;
++	struct rc_dev *rc;
++	const char *map_name;
++	int ret;
++
++	rc = devm_rc_allocate_device(dev, RC_DRIVER_SCANCODE);
++	if (!rc) {
++		dev_err(dev, "failed to allocate device\n");
++		return -ENOMEM;
++	}
++
++	rc->priv = ir;
++	rc->device_name = RTK_IR_HW1;
++	rc->input_phys = RTK_IR_HW1 "/input0";
++	rc->dev.parent = dev;
++	rc->driver_name = RTK_IR_HW1;
++	rc->timeout = MS_TO_US(10);
++
++	map_name = of_get_property(dn, "hw1,rc-map-name", NULL);
++	rc->map_name = map_name ?: RC_MAP_EMPTY;
++
++	ret = devm_rc_register_device(dev, rc);
++	if (ret) {
++		dev_err(dev, "failed to register rc device\n");
++		return ret;
++	}
++
++	ir->hw1.rc = rc;
++	ir->hw1.dec = rtk_ir_hw1_decoders;
++
++	rtk_ir_hw1_init(ir);
++
++	return 0;
++}
+diff --git a/drivers/media/rc/rtk-ir/rtk-ir-nec.c b/drivers/media/rc/rtk-ir/rtk-ir-nec.c
+new file mode 100644
+index 0000000..0fd3e3b
+--- /dev/null
++++ b/drivers/media/rc/rtk-ir/rtk-ir-nec.c
+@@ -0,0 +1,131 @@
++// SPDX-License-Identifier: GPL-2.0-or-later
++/*
++ * RTK IR Decoder setup for NEC protocol.
++ *
++ * Copyright (C) 2020 Simon Hsu <simon_hsu@realtek.com>
++ */
++
++#include <linux/proc_fs.h>
++#include <linux/seq_file.h>
++#include <linux/suspend.h>
++#include <linux/platform_device.h>
++#include <linux/module.h>
++#include "rtk-ir.h"
++#include <linux/bitrev.h>
++
++static int rtk_ir_nec_scancode(struct rtk_ir_scancode_req *request, unsigned int raw)
++{
++	unsigned int addr, addr_inv, data, data_inv;
++
++	addr     = (raw >>  0) & 0xff;
++	addr_inv = (raw >>  8) & 0xff;
++	data     = (raw >> 16) & 0xff;
++	data_inv = (raw >> 24) & 0xff;
++
++	if ((data_inv ^ data) != 0xff) {
++		request->scancode = bitrev8(addr)     << 24 |
++				bitrev8(addr_inv) << 16 |
++				bitrev8(data)     <<  8 |
++				bitrev8(data_inv);
++		request->protocol = RC_PROTO_NEC32;
++	} else if ((addr_inv ^ addr) != 0xff) {
++		request->scancode = addr     << 16 |
++				addr_inv <<  8 |
++				data;
++		request->protocol = RC_PROTO_NECX;
++	} else {
++		if (request->protocol == RC_PROTO_NECX)
++			request->scancode = addr     << 16 |
++					addr_inv <<  8 |
++					data;
++		else
++			request->scancode = addr << 8 |
++					data;
++	}
++
++	return 1;
++}
++
++static int rtk_ir_nec_wakeinfo(struct rtk_ir_wakeinfo *info, unsigned int scancode)
++{
++	unsigned int mask;
++	enum rc_proto protocol = info->protocol;
++	unsigned int addr, addr_inv, data, data_inv;
++	unsigned int addr_m, addr_inv_m, data_m, data_inv_m;
++
++	data = scancode & 0xff;
++
++	if (protocol == RC_PROTO_NEC32) {
++		mask = 0xffffffff;
++	} else if (protocol == RC_PROTO_NECX) {
++		pr_err("protocol is RC_PROTO_NECX\n");
++		mask = 0x00ffffff;
++	} else {
++		mask = 0x0000ffff;
++	}
++
++	data_m = mask & 0xff;
++
++	if (protocol == RC_PROTO_NEC32) {
++		addr       = bitrev8(scancode >> 24);
++		addr_m     = bitrev8(mask >> 24);
++		addr_inv   = bitrev8(scancode >> 16);
++		addr_inv_m = bitrev8(mask >> 16);
++		data       = bitrev8(scancode >>  8);
++		data_m     = bitrev8(mask >>  8);
++		data_inv   = bitrev8(scancode >>  0);
++		data_inv_m = bitrev8(mask >>  0);
++	} else if (protocol == RC_PROTO_NECX) {
++		addr       = (scancode >> 16) & 0xff;
++		addr_m     = (mask >> 16) & 0xff;
++		addr_inv   = (scancode >>  8) & 0xff;
++		addr_inv_m = (mask >>  8) & 0xff;
++		data_inv   = data ^ 0xff;
++		data_inv_m = data_m;
++	} else {
++		addr       = (scancode >>  8) & 0xff;
++		addr_m     = (mask >>  8) & 0xff;
++		addr_inv   = addr ^ 0xff;
++		addr_inv_m = addr_m;
++		data_inv   = data ^ 0xff;
++		data_inv_m = data_m;
++	}
++
++	info->addr = addr_inv << 8 | addr;
++	info->addr_msk = addr_inv_m <<  8 | addr_m;
++	info->scancode = data_inv << 8 | data;
++	info->scancode_msk = data_inv_m << 24 | data_m << 16;
++	pr_err("addr = 0x%x, scancode = 0x%x\n", info->addr, info->scancode);
++	return 0;
++}
++
++struct rtk_ir_hw_decoder rtk_ir_nec = {
++	.type = RC_PROTO_BIT_NEC | RC_PROTO_BIT_NECX | RC_PROTO_BIT_NEC32,
++	.tolerance = 70,
++	.unit = 562,	/* 562.5 us */
++	.sr = 40,	/* sample rate = 40 us */
++	.timings = {
++		.ldr = {	/* leader symbol */
++			.pulse = 16,	/* 9ms */
++			.space = 8,	/* 4.5ms */
++		},
++		.s00 = {	/* 0 symbol */
++			.pulse = 1,	/* 562.5 us */
++			.space = 1,	/* 562.5 us */
++		},
++		.s01 = {	/* 1 symbol */
++			.pulse = 1,	/* 562.5 us */
++			.space = 3,	/* 1687.5 us */
++		},
++		.ft_min = 10000,	/* 10000 us */
++	},
++	.rtimings = {
++		.ldr = {	/* leader symbol */
++			.space = 4,	/* 2.25 ms */
++		},
++	},
++	.hw_set = IRBME | IRCM | IRUE | IRIE | REPEAT_EN | 0x1f,
++	.scancode = rtk_ir_nec_scancode,
++	.wakeinfo = rtk_ir_nec_wakeinfo,
++};
++
+diff --git a/drivers/media/rc/rtk-ir/rtk-ir-pm.h b/drivers/media/rc/rtk-ir/rtk-ir-pm.h
+new file mode 100644
+index 0000000..abecec9
+--- /dev/null
++++ b/drivers/media/rc/rtk-ir/rtk-ir-pm.h
+@@ -0,0 +1,69 @@
++/* SPDX-License-Identifier: GPL-2.0 */
++/*
++ * Minimal stand-in for the vendor <soc/realtek/rtk_pm.h> stack, which is not
++ * ported to mainline yet.  Only the suspend/wakeup replay path uses it; with
++ * no provider registered, wake replay stays inert.
++ */
++#ifndef _RTK_IR_PM_H
++#define _RTK_IR_PM_H
++
++#include <linux/notifier.h>
++
++#define MAX_WAKEUP_CODE	16
++#define MAX_KEY_TBL	6
++
++struct irda_wake_up_key {
++	unsigned int protocol;
++	unsigned int scancode_mask;
++	unsigned int wakeup_keynum;
++	unsigned int wakeup_scancode[MAX_WAKEUP_CODE];
++	unsigned int cus_mask;
++	unsigned int cus_code;
++};
++
++struct ipc_shm_irda {
++	unsigned int ipc_shm_ir_magic;
++	unsigned int dev_count;
++	struct irda_wake_up_key key_tbl[MAX_KEY_TBL];
++};
++
++enum rtk_wakeup_event {
++	LAN_EVENT = 0,
++	IR_EVENT,
++	GPIO_EVENT,
++	ALARM_EVENT,
++	TIMER_EVENT,
++	CEC_EVENT,
++	USB_EVENT,
++	HIFI_EVENT,
++	VTC_EVENT,
++	PON_EVENT,
++	MAX_EVENT,
++};
++
++enum rtk_pm_driver_id {
++	PM = 0,
++	LAN,
++	IRDA,
++	GPIO,
++	ALARM_TIMER,
++	TIMER,
++	CEC,
++	USB,
++};
++
++struct pm_dev_param {
++	struct device *dev;
++	unsigned int dev_type;
++	unsigned int dev_pm_triggered;
++	void *data;
++};
++
++static inline struct pm_dev_param *rtk_pm_get_param(unsigned int id)
++{
++	return NULL;
++}
++
++static inline void rtk_pm_add_list(struct pm_dev_param *pm_node) { }
++
++#endif /* _RTK_IR_PM_H */
+diff --git a/drivers/media/rc/rtk-ir/rtk-ir-raw.c b/drivers/media/rc/rtk-ir/rtk-ir-raw.c
+new file mode 100644
+index 0000000..01042c6
+--- /dev/null
++++ b/drivers/media/rc/rtk-ir/rtk-ir-raw.c
+@@ -0,0 +1,125 @@
++// SPDX-License-Identifier: GPL-2.0-or-later
++/*
++ * Driver for Realtek IR RAW Receiver Controller
++ *
++ * Copyright (C) 2020 Simon Hsu <simon_hsu@realtek.com>
++ */
++
++#include <linux/proc_fs.h>
++#include <linux/seq_file.h>
++#include <linux/suspend.h>
++#include <linux/platform_device.h>
++#include <linux/module.h>
++#include <linux/of.h>
++#include <linux/io.h>
++#include <linux/of_platform.h>
++#include "rtk-ir.h"
++
++#define RTK_IR_RAW "rtk-ir-raw"
++
++/* Maximum count of samples */
++#define RTK_MAX_SAMPLES		0xffff
++/* Sample period in us */
++#define RAW_IR_SAMPLE		40
++
++#define STOP_TIME		0x1388
++#define FIFO_THRESHOLD		0x10
++#define RXFIFO			128
++
++static void rtk_process_ir_raw_data(struct rtk_ir *ir, unsigned int *fifo)
++{
++	struct rc_dev *rc = ir->raw.rc;
++	struct ir_raw_event rawir = {};
++	int bitptr, pulse, cnt = 0;
++
++	bitptr = sizeof(unsigned int)*8 - 1;
++	pulse = (*fifo >> bitptr) & 1 ? true : false;
++
++	for ( ; bitptr >= 0; bitptr--) {
++		if (((*fifo >> bitptr) & 1) == pulse) {
++			cnt++;
++		} else {
++			rawir.pulse = !pulse;
++			rawir.duration = US_TO_NS(cnt * RAW_IR_SAMPLE);
++			ir_raw_event_store_with_filter(rc, &rawir);
++
++			pulse = !pulse;
++			cnt = 1;
++		}
++	}
++
++	rawir.pulse = !pulse;
++	rawir.duration = US_TO_NS(cnt * RAW_IR_SAMPLE);
++	ir_raw_event_store_with_filter(rc, &rawir);
++}
++
++void rtk_ir_isr_raw(struct rtk_ir *ir)
++{
++	void __iomem *base = ir->base;
++	unsigned int fifoval[RXFIFO], fifolv = 0, val;
++	int i;
++
++	val = readl(base + IR_SR);
++	if (!(val & (IR_RAWDOV | IR_RAWDVF)))
++		return;
++
++	writel((val & (~0xf)), base + IR_SR);
++	fifolv = readl(base + IR_RAW_WL) & 0x3f;
++	for (i = 0; i < fifolv; i++) {
++		fifoval[i] = readl(base + IR_RAW_FF);
++		rtk_process_ir_raw_data(ir, &fifoval[i]);
++	}
++
++	ir_raw_event_handle(ir->raw.rc);
++}
++
++static int rtk_ir_raw_init(struct rtk_ir *ir)
++{
++	void __iomem *reg = ir->base;
++	unsigned int val;
++
++	writel((RAW_IR_SAMPLE * 27) - 1, reg + IR_RAW_SF);
++
++	val = FIFO_THRESHOLD | WRITE_EN1 | (STOP_TIME << STOP_TIME_SHIFT) |
++		STOP_SAMPLE | WRITE_EN2;
++	writel(val, reg + IR_RAW_CTRL);
++
++	val = readl(reg + IR_CR) | RAWEN | RAWIE | RAWOV;
++	writel(val, reg + IR_CR);
++
++	return 0;
++}
++
++int rtk_ir_raw_probe(struct rtk_ir *ir)
++{
++	struct device *dev = ir->dev;
++	struct device_node *dn = dev->of_node;
++	const char *map_name;
++	struct rc_dev *rc;
++	int ret;
++
++	rc = rc_allocate_device(RC_DRIVER_IR_RAW);
++	if (!rc) {
++		dev_err(dev, "failed to allocate device\n");
++		return -ENOMEM;
++	}
++
++	rc->priv = ir;
++	map_name = of_get_property(dn, "raw,rc-map-name", NULL);
++	rc->map_name = map_name ?: RC_MAP_EMPTY;
++	rc->device_name = "RTK Infrared Decoder Raw";
++	rc->allowed_protocols = RC_PROTO_BIT_ALL_IR_DECODER;
++	rc->rx_resolution = US_TO_NS(RAW_IR_SAMPLE);
++	rc->timeout = RTK_MAX_SAMPLES * (rc->rx_resolution + 1);
++
++	ret = devm_rc_register_device(dev, rc);
++	if (ret) {
++		dev_err(dev, "failed to register rc device\n");
++		return ret;
++	}
++	ir->raw.rc = rc;
++
++	rtk_ir_raw_init(ir);
++
++	return 0;
++}
+diff --git a/drivers/media/rc/rtk-ir/rtk-ir-raw.h b/drivers/media/rc/rtk-ir/rtk-ir-raw.h
+new file mode 100644
+index 0000000..6e00410
+--- /dev/null
++++ b/drivers/media/rc/rtk-ir/rtk-ir-raw.h
+@@ -0,0 +1,27 @@
++/* SPDX-License-Identifier: GPL-2.0-or-later */
++/*
++ * Realtek IR Raw Decoder Controller.
++ *
++ * Copyright (C) 2020 Simon Hsu <simon_hsu@realtek.com>
++ */
++
++#ifndef _RTK_IR_RAW_H_
++#define _RTK_IR_RAW_H_
++
++struct rtk_ir;
++
++struct rtk_ir_raw {
++	struct rc_dev *rc;
++
++};
++
++#ifdef CONFIG_IR_RTK_RAW
++void rtk_ir_isr_raw(struct rtk_ir *ir);
++int rtk_ir_raw_probe(struct rtk_ir *ir);
++#else
++#define rtk_ir_isr_raw(x) (void)0
++#define rtk_ir_raw_probe(x) -1
++#endif
++
++
++#endif /* _RTK_IR_RAW_H_ */
+diff --git a/drivers/media/rc/rtk-ir/rtk-ir-rstep.c b/drivers/media/rc/rtk-ir/rtk-ir-rstep.c
+new file mode 100644
+index 0000000..5326e83
+--- /dev/null
++++ b/drivers/media/rc/rtk-ir/rtk-ir-rstep.c
+@@ -0,0 +1,57 @@
++// SPDX-License-Identifier: GPL-2.0-or-later
++/*
++ * RTK IR Decoder setup for R-STEP protocol.
++ *
++ * Copyright (C) 2020 Simon Hsu <simon_hsu@realtek.com>
++ */
++
++#include <linux/proc_fs.h>
++#include <linux/seq_file.h>
++#include <linux/suspend.h>
++#include <linux/platform_device.h>
++#include <linux/module.h>
++#include "rtk-ir.h"
++
++static int rtk_ir_rstep_scancode(struct rtk_ir_scancode_req *request, unsigned int raw)
++{
++	request->scancode = raw;
++	request->protocol = RC_PROTO_OTHER;
++
++	return 1;
++}
++
++static int rtk_ir_rstep_wakeinfo(struct rtk_ir_wakeinfo *info, unsigned int scancode)
++{
++	unsigned int addr_m, data_m;
++
++	addr_m = 0xff00;
++	data_m = 0x00ff;
++
++	info->addr = (scancode & addr_m) >> 8;
++	info->addr_msk = addr_m;
++	info->scancode = scancode & data_m;
++	info->scancode_msk = data_m;
++
++	return 0;
++}
++
++struct rtk_ir_hw_decoder rtk_ir_rstep = {
++	.type = RC_PROTO_BIT_OTHER,
++	.tolerance = 80,
++	.unit = 300,	/* 300 us */
++	.sr = 40,	/* sample rate = 40 us */
++	.timings = {
++		.s00 = {	/* 0 symbol */
++			.pulse = 1,	/* 562.5 us */
++			.space = 1,	/* 562.5 us */
++		},
++		.s01 = {	/* 1 symbol */
++			.pulse = 1,	/* 562.5 us */
++			.space = 1,	/* 1687.5 us */
++		},
++		.ft_min = 50000,	/* 10000 us */
++	},
++	.hw_set = IRIE | IRRES | IRUE | IRDPM | 0x10,
++	.scancode = rtk_ir_rstep_scancode,
++	.wakeinfo = rtk_ir_rstep_wakeinfo,
++};
+diff --git a/drivers/media/rc/rtk-ir/rtk-ir-sky.c b/drivers/media/rc/rtk-ir/rtk-ir-sky.c
+new file mode 100644
+index 0000000..08d3d63
+--- /dev/null
++++ b/drivers/media/rc/rtk-ir/rtk-ir-sky.c
+@@ -0,0 +1,67 @@
++// SPDX-License-Identifier: GPL-2.0-or-later
++/*
++ * RTK IR Decoder setup for XMP protocol.
++ *
++ * Copyright (C) 2020 Simon Hsu <simon_hsu@realtek.com>
++ */
++
++#include <linux/proc_fs.h>
++#include <linux/seq_file.h>
++#include <linux/suspend.h>
++#include <linux/platform_device.h>
++#include <linux/module.h>
++#include "rtk-ir.h"
++#include <linux/bitrev.h>
++
++static int rtk_ir_sky_scancode(struct rtk_ir_scancode_req *request, unsigned int raw)
++{
++	static unsigned int lastRecvMs = 0;
++	unsigned int time;
++
++	request->scancode = raw & 0xffffff;
++	request->protocol = RC_PROTO_OTHER;
++
++	time = jiffies_to_msecs(jiffies) - lastRecvMs;
++	if (time < request->repeat_time && request->last_scancode == request->scancode)
++		request->repeat = 1;
++
++	lastRecvMs = jiffies_to_msecs(jiffies);
++
++	return 1;
++}
++
++static int rtk_ir_sky_wakeinfo(struct rtk_ir_wakeinfo *info, unsigned int scancode)
++{
++	info->addr = (scancode & 0xffff00) >> 8;
++	info->addr_msk = 0xffff00;
++	info->scancode = scancode & 0xff;
++	info->scancode_msk = 0xff;
++
++	return 0;
++}
++
++struct rtk_ir_hw_decoder rtk_ir_sky = {
++	.type = RC_PROTO_BIT_RC6_0,
++	.tolerance = 70,
++	.unit = 444,	/* 562.5 us */
++	.sr = 20,	/* sample rate = 40 us */
++	.timings = {
++		.ldr = {	/* leader symbol */
++			.pulse = 6,	/* 9ms */
++			.space = 2,	/* 4.5ms */
++		},
++		.s00 = {	/* 0 symbol */
++			.pulse = 1,	/* 562.5 us */
++			.space = 1,	/* 562.5 us */
++		},
++		.s01 = {	/* 1 symbol */
++			.pulse = 1,	/* 562.5 us */
++			.space = 1,	/* 1687.5 us */
++		},
++		.ft_min = 10000,	/* 10000 us */
++	},
++	.hw_set = IREDN_EN | 0x21 << 16 | IRUE | IRRES | IRIE |IRDPM,
++	.repeat_time = 160,
++	.scancode = rtk_ir_sky_scancode,
++	.wakeinfo = rtk_ir_sky_wakeinfo,
++};
+diff --git a/drivers/media/rc/rtk-ir/rtk-ir-xmp.c b/drivers/media/rc/rtk-ir/rtk-ir-xmp.c
+new file mode 100644
+index 0000000..c041e60
+--- /dev/null
++++ b/drivers/media/rc/rtk-ir/rtk-ir-xmp.c
+@@ -0,0 +1,130 @@
++// SPDX-License-Identifier: GPL-2.0-or-later
++/*
++ * RTK IR Decoder setup for XMP protocol.
++ *
++ * Copyright (C) 2020 Simon Hsu <simon_hsu@realtek.com>
++ */
++
++#include <linux/seq_file.h>
++#include <linux/suspend.h>
++#include <linux/platform_device.h>
++#include <linux/module.h>
++#include "rtk-ir.h"
++#include <linux/bitrev.h>
++
++#ifdef CONFIG_PROC_FS
++#include <linux/proc_fs.h>
++#endif
++
++static int rtk_ir_xmp_scancode(struct rtk_ir_scancode_req *request, unsigned int raw)
++{
++	int i, temp = 0;
++	int bits;
++	int repeat = 0;
++
++	for(i=0; i<8; i++) {
++		bits = (raw & (0xF<<(4*i)))>>(4*i);
++		if (i==4 && bits == 0xf)
++			return 0;
++		if (i==5) {
++			if ((bits & 0x8))
++				repeat = 1;
++		}
++		if (i != 6)
++			temp = temp + bits;
++	}
++	temp = (~temp+1) & 0xF;
++	if(temp != (raw & 0xF<<24)>>24)
++		return 0;
++
++	request->scancode = (raw >> 8) & 0xff;
++	request->protocol = RC_PROTO_XMP;
++	if (request->scancode != request->last_scancode)
++		repeat = 0;
++	request->repeat = repeat;
++
++	return 1;
++}
++
++static int rtk_ir_xmp_wakeinfo(struct rtk_ir_wakeinfo *info, unsigned int scancode)
++{
++	info->addr = 0;
++	info->addr_msk = 0;
++	info->scancode = scancode;
++	info->scancode_msk = 0xff00;
++
++	return 0;
++}
++
++#ifdef CONFIG_PROC_FS
++static int rtk_ir_proc_show(struct seq_file *m, void *v)
++{
++	struct rtk_ir_hw_decoder *dec = m->private;
++	unsigned char owner, tag;
++
++	owner = (dec->last_raw & 0xf0000000) >> 28;
++	tag = (dec->last_raw & 0x000f0000) >> 16;
++
++	seq_printf(m, "0x%x", tag | owner << 4);
++
++	return 0;
++}
++
++static int rtk_ir_proc_open(struct inode *inode, struct file *file)
++{
++	return single_open(file, rtk_ir_proc_show, pde_data(inode));
++
++	return 0;
++}
++
++static struct proc_dir_entry *rtk_ir_pe;
++static struct proc_dir_entry *root_pe;
++
++static const struct proc_ops rtk_ir_proc_fops = {
++	.proc_open	= rtk_ir_proc_open,
++	.proc_read	= seq_read,
++	.proc_release	= single_release,
++};
++
++static int rtk_ir_proc_create(struct rtk_ir_hw_decoder *dec)
++{
++	root_pe = proc_mkdir("rtk", NULL);
++
++	rtk_ir_pe = proc_create_data("irda_tao_show", 0444, root_pe, &rtk_ir_proc_fops, dec);
++	if (!rtk_ir_pe)
++		return -ENOMEM;
++
++	pr_err("xmp %s good\n", __func__);
++	return 0;
++}
++
++static void rtk_ir_proc_destroy(void)
++{
++	if (rtk_ir_pe)
++		remove_proc_entry("rtk_irda_tao_show", NULL);
++}
++
++#else
++static int rtk_ir_proc_create(void) { return 0; }
++static void rtk_ir_proc_destroy(void) {}
++#endif
++
++static void rtk_ir_xmp_init(struct rtk_ir_hw_decoder *dec)
++{
++	rtk_ir_proc_create(dec);
++}
++
++static void rtk_ir_xmp_uninit(struct rtk_ir_hw_decoder *dec)
++{
++	rtk_ir_proc_destroy();
++}
++
++
++struct rtk_ir_hw_decoder rtk_ir_xmp = {
++	.type = RC_PROTO_BIT_XMP,
++	.hw_set = COMCAST_EN | IRUE | IRRES | IRIE | 0x1f,
++	.scancode = rtk_ir_xmp_scancode,
++	.wakeinfo = rtk_ir_xmp_wakeinfo,
++	.init = rtk_ir_xmp_init,
++	.uninit = rtk_ir_xmp_uninit,
++};
+diff --git a/drivers/media/rc/rtk-ir/rtk-ir.h b/drivers/media/rc/rtk-ir/rtk-ir.h
+new file mode 100644
+index 0000000..9914a05
+--- /dev/null
++++ b/drivers/media/rc/rtk-ir/rtk-ir.h
+@@ -0,0 +1,109 @@
++/* SPDX-License-Identifier: GPL-2.0-or-later */
++/*
++ * ImgTec IR Decoder found in PowerDown Controller.
++ *
++ * Copyright 2010-2014 Imagination Technologies Ltd.
++ */
++
++#ifndef _RTK_IR_H_
++#define _RTK_IR_H_
++
++#include <media/rc-core.h>
++
++#include "rtk-ir-pm.h"
++
++#include "rtk-ir-hw.h"
++#include "rtk-ir-raw.h"
++
++#define IR_PSR			(0x00)
++#define IR_PER			(0x04)
++#define IR_SF			(0x08)
++#define IR_DPIR			(0x0c)
++#define IR_CR			(0x10)
++#define IR_RP			(0x14)
++#define IR_SR			(0x18)
++#define IR_RAW_CTRL		(0x1c)
++#define IR_RAW_FF		(0x20)
++#define IR_RAW_SAMPLE_TIME	(0x24)
++#define IR_RAW_WL		(0x28)
++#define IR_RAW_DEB		(0x2c)
++#define IR_PSR_UP		(0x30)
++#define IR_PER_UP		(0x34)
++#define IR_CTRL_RC6		(0x38)
++#define IR_RP2			(0x3C)
++#define IRTX_CFG		(0x40)
++#define IRTX_TIM		(0x44)
++#define IRCOMCAST1_TIMING	(0x44)
++#define IRTX_PWM_SETTING	(0x48)
++#define IRTX_INT_EN		(0x4c)
++#define IRTX_INT_ST		(0x50)
++#define IRTX_FIFO_ST		(0x54)
++#define IRTX_FIFO		(0x58)
++#define IRRCMM_TIMING		(0x60)
++#define IR_CR1			(0x64)
++#define IRRCMM_APKB		(0x68)
++#define IRRXRCLFIFO		(0x6C)
++#define IRDIRECTV_TIMING1	(0x70)
++#define IRDIRECTV_TIMING2	(0x74)
++#define IRCOMCAST_TIMING	(0x78)
++#define IR_RAW_SF		(0xC8)
++
++/* define for register IR_CR */
++#define IRDN_MSK		0x1F
++#define	IRDPM			(1<<5)
++#define IRBME			(1<<6)
++#define	IRCM			(1<<7)
++#define	IRUE			(1<<8)
++#define	IRRES			(1<<9)
++#define	IRIE			(1<<10)
++#define MLAE			(1<<11)
++#define	RAWEN			(1<<12)
++#define	RAWIE			(1<<13)
++#define	RAWOV			(1<<14)
++#define RAW_MASK		(0x7<<12)
++#define	IREDN_MSK		(0x3F<<16)
++#define	IREDN_EN		(1<<23)
++#define TOSHIBA_EN		(1<<24)
++#define	RCMM_EN			(1<<25)
++#define COMCAST_EN		(1<<27)
++#define REPEAT_EN		(1<<28)
++#define	IRSR			(1<<31)
++
++/* define for register IR_SR */
++#define IR_DVF			(1<<0)
++#define IR_REPEAT		(1<<1)
++#define IR_RAWDVF		(1<<2)
++#define IR_RAWDOV		(1<<3)
++#define IR_REPEAT_EN		(1<<28)
++
++/* define for register IR_RAW_CTRL */
++#define STOP_TIME_SHIFT		8
++#define WRITE_EN1		(1<<6)
++#define STOP_SAMPLE		(1<<24)
++#define	WRITE_EN2		(1<<25)
++
++struct rtk_ir {
++	struct device *dev;
++	struct rtk_ir_hw hw;
++	struct rtk_ir_hw hw1;
++	struct rtk_ir_raw raw;
++
++	struct pm_dev_param pm_param;
++	struct notifier_block pm_notifier;
++
++	struct ipc_shm_irda pcpu_data;
++
++	void __iomem *base;
++	struct regmap *iso;
++	struct clk *clk;
++	struct reset_control *rsts;
++	int irq;
++
++	struct input_dev *mouse_dev;
++	struct mutex mouse_lock;
++	int mouse_mode;
++	int mouse_distance;
++	int mouse_speed;
++};
++
++#endif /* _RTK_IR_H_ */
+diff --git a/include/media/rc-map.h b/include/media/rc-map.h
+index d95ed3e..2057794 100644
+--- a/include/media/rc-map.h
++++ b/include/media/rc-map.h
+@@ -309,6 +309,7 @@ struct rc_map *rc_map_get(const char *name);
+ #define RC_MAP_PURPLETV                  "rc-purpletv"
+ #define RC_MAP_PV951                     "rc-pv951"
+ #define RC_MAP_RC6_MCE                   "rc-rc6-mce"
++#define RC_MAP_REALTEK_DHC               "rc-realtek-dhc"
+ #define RC_MAP_REAL_AUDIO_220_32_KEYS    "rc-real-audio-220-32-keys"
+ #define RC_MAP_REDDO                     "rc-reddo"
+ #define RC_MAP_SIEMENS_GIGASET_RC20      "rc-siemens-gigaset-rc20"

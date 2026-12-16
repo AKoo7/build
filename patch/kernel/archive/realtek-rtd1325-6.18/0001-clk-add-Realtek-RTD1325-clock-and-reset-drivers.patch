@@ -1,0 +1,4502 @@
+diff --git a/drivers/clk/Kconfig b/drivers/clk/Kconfig
+index 3a16110..2395504 100644
+--- a/drivers/clk/Kconfig
++++ b/drivers/clk/Kconfig
+@@ -584,3 +584,45 @@ config CLK_FD_KUNIT_TEST
+ 	  Kunit test for the clk-fractional-divider type.
+ 
+ endif
++
++menuconfig COMMON_CLK_REALTEK
++	bool "Clock driver for Realtek SoCs"
++	depends on ARM64 || COMPILE_TEST
++	select MFD_SYSCON
++	default y
++
++if COMMON_CLK_REALTEK
++
++config RTK_CLK_COMMON
++	tristate "Realtek Clock Common"
++	select RESET_CONTROLLER
++
++config RTK_CLK_PLL_MMC
++	bool
++
++config RTK_CLK_PLL_DIF
++	bool
++
++config RTK_CLK_PLL_PSAUD
++	bool
++
++config RTK_CLK_PLL2
++	bool
++
++config RTK_CLK_DCO
++	bool
++
++config RTK_CLK_REGMAP_CLKDET
++	bool
++
++config COMMON_CLK_RTD1319D
++	bool "Realtek RTD1319D/RTD1315E clock controllers"
++	select RTK_CLK_COMMON
++	select RTK_CLK_PLL_MMC
++	select RTK_CLK_PLL_DIF
++	select RTK_CLK_PLL_PSAUD
++	select RTK_CLK_PLL2
++	select RTK_CLK_DCO
++	select RTK_CLK_REGMAP_CLKDET
++
++endif
+diff --git a/drivers/clk/Makefile b/drivers/clk/Makefile
+index 61ec084..8d43517 100644
+--- a/drivers/clk/Makefile
++++ b/drivers/clk/Makefile
+@@ -168,3 +168,5 @@ endif
+ obj-y					+= xilinx/
+ obj-$(CONFIG_ARCH_ZYNQ)			+= zynq/
+ obj-$(CONFIG_COMMON_CLK_ZYNQMP)         += zynqmp/
++
++obj-$(CONFIG_COMMON_CLK_REALTEK)	+= realtek/
+diff --git a/drivers/clk/realtek/Makefile b/drivers/clk/realtek/Makefile
+new file mode 100644
+index 0000000..658b609
+--- /dev/null
++++ b/drivers/clk/realtek/Makefile
+@@ -0,0 +1,18 @@
++# SPDX-License-Identifier: GPL-2.0-only
++obj-$(CONFIG_RTK_CLK_COMMON)	+= clk-rtk.o
++
++clk-rtk-y += common.o freq_table.o
++clk-rtk-y += of-conf.o
++clk-rtk-y += clk-regmap-mux.o
++clk-rtk-y += clk-regmap-gate.o
++clk-rtk-y += clk-pll.o
++clk-rtk-$(CONFIG_RTK_CLK_PLL_MMC) += clk-pll-mmc.o
++clk-rtk-$(CONFIG_RTK_CLK_PLL_DIF) += clk-pll-dif.o
++clk-rtk-$(CONFIG_RTK_CLK_PLL_PSAUD) += clk-pll-psaud.o
++clk-rtk-$(CONFIG_RTK_CLK_PLL2) += clk-pll2.o
++clk-rtk-$(CONFIG_RTK_CLK_DCO) += clk-dco.o
++clk-rtk-y += reset.o
++clk-rtk-$(CONFIG_RTK_CLK_REGMAP_CLKDET) += clk-regmap-clkdet.o
++
++obj-$(CONFIG_COMMON_CLK_RTD1319D) += clk-rtd1319d-cc.o
++obj-$(CONFIG_COMMON_CLK_RTD1319D) += clk-rtd1319d-ic.o
+diff --git a/drivers/clk/realtek/clk-dco.c b/drivers/clk/realtek/clk-dco.c
+new file mode 100644
+index 0000000..f61e845
+--- /dev/null
++++ b/drivers/clk/realtek/clk-dco.c
+@@ -0,0 +1,307 @@
++// SPDX-License-Identifier: GPL-2.0-only
++/*
++ * Copyright (c) 2021 Realtek Semiconductor Corp.
++ */
++
++#include <linux/clk-provider.h>
++#include <linux/delay.h>
++#include <linux/device.h>
++#include <linux/init.h>
++#include <linux/module.h>
++#include <linux/of.h>
++#include <linux/printk.h>
++#include <linux/regmap.h>
++#include <linux/spinlock.h>
++#include <linux/bitfield.h>
++#include "clk-dco.h"
++
++static DEFINE_SPINLOCK(dco_lock);
++
++#define ISO_PLL_ETN_OSC  0x7A4
++#define ISO_PLL_ETN_OSC_REG_TC_EMB  GENMASK(11, 9)
++#define ISO_PLL_ETN_OSC_S_EMB       GENMASK(7, 1)
++#define ISO_PLL_ETN_OSC_RSTB_EMB    BIT(0)
++
++static void pll_etn_osc_set_osc_rstb(struct clk_regmap *clkr)
++{
++	clk_regmap_update_bits(clkr, ISO_PLL_ETN_OSC, ISO_PLL_ETN_OSC_RSTB_EMB,
++			       FIELD_PREP(ISO_PLL_ETN_OSC_RSTB_EMB, 0));
++	clk_regmap_update_bits(clkr, ISO_PLL_ETN_OSC, ISO_PLL_ETN_OSC_RSTB_EMB,
++			       FIELD_PREP(ISO_PLL_ETN_OSC_RSTB_EMB, 1));
++}
++
++static u32 pll_etn_osc_get_osc_sig(struct clk_regmap *clkr)
++{
++	u32 val;
++
++	val = clk_regmap_read(clkr, ISO_PLL_ETN_OSC);
++	return FIELD_GET(ISO_PLL_ETN_OSC_S_EMB, val);
++}
++
++static void pll_etn_osc_set_osc_sig(struct clk_regmap *clkr, u32 s_emb)
++{
++	u32 v, m;
++
++	m = ISO_PLL_ETN_OSC_REG_TC_EMB | ISO_PLL_ETN_OSC_S_EMB;
++	v = FIELD_PREP(ISO_PLL_ETN_OSC_REG_TC_EMB, 4) |
++	    FIELD_PREP(ISO_PLL_ETN_OSC_S_EMB, s_emb);
++
++	clk_regmap_update_bits(clkr, ISO_PLL_ETN_OSC, m, v);
++}
++
++#define ISO_DCO_0_OSC_COUNT_LIMIT   GENMASK(21, 10)
++#define ISO_DCO_0_XTAL_OFF          BIT(2)
++#define ISO_DCO_0_OSC_SEL           BIT(1)
++#define ISO_DCO_0_CAL_ENABLE        BIT(0)
++
++#define ISO_DCO_1_DCO_COUNT_LATCH   GENMASK(24, 13)
++#define ISO_DCO_1_XTAL_COUNT_LATCH  GENMASK(12, 1)
++#define ISO_DCO_1_DCO_CAL_DONE      BIT(0)
++
++
++struct dco_reg_desc {
++	u32 reg_dco_0;
++	u32 reg_dco_1;
++	u32 reg_dco_2;
++	u32 dco_sel_in_dco_2 : 1;
++};
++
++static const struct dco_reg_desc dco_reg_desc[] = {
++	{
++		.reg_dco_0 = 0x0f4,
++		.reg_dco_1 = 0x79c,
++		.dco_sel_in_dco_2 = 0,
++	},
++	{
++		.reg_dco_0 = 0x0, /* 0x3f0 */
++		.reg_dco_1 = 0x4,
++		.reg_dco_2 = 0x8,
++		.dco_sel_in_dco_2 = 1,
++	},
++};
++
++static void dco_set_cal_en(struct clk_dco_data *data, u32 val)
++{
++	const struct dco_reg_desc *desc = &dco_reg_desc[data->loc];
++
++	clk_regmap_update_bits(&data->clkr, desc->reg_dco_0, ISO_DCO_0_CAL_ENABLE,
++			   FIELD_PREP(ISO_DCO_0_CAL_ENABLE, val));
++}
++
++static void dco_set_dco_sel(struct clk_dco_data *data, u32 val)
++{
++	const struct dco_reg_desc *desc = &dco_reg_desc[data->loc];
++	u32 reg_dco_sel = desc->dco_sel_in_dco_2 ? desc->reg_dco_2 : desc->reg_dco_0;
++
++	clk_regmap_update_bits(&data->clkr, reg_dco_sel, ISO_DCO_0_OSC_SEL,
++			   FIELD_PREP(ISO_DCO_0_OSC_SEL, val));
++}
++
++static void dco_set_xtal_off(struct clk_dco_data *data, u32 val)
++{
++	const struct dco_reg_desc *desc = &dco_reg_desc[data->loc];
++
++	clk_regmap_update_bits(&data->clkr, desc->reg_dco_0, ISO_DCO_0_XTAL_OFF,
++			       FIELD_PREP(ISO_DCO_0_XTAL_OFF, val));
++}
++
++static void dco_set_osc_count_limit(struct clk_dco_data *data, u32 val)
++{
++	const struct dco_reg_desc *desc = &dco_reg_desc[data->loc];
++
++	clk_regmap_update_bits(&data->clkr, desc->reg_dco_0, ISO_DCO_0_OSC_COUNT_LIMIT,
++			       FIELD_PREP(ISO_DCO_0_OSC_COUNT_LIMIT, val));
++}
++
++static void dco_clear_cal_data(struct clk_dco_data *data)
++{
++	const struct dco_reg_desc *desc = &dco_reg_desc[data->loc];
++
++	clk_regmap_write(&data->clkr, desc->reg_dco_1, 0);
++}
++
++static int dco_wait_cal_done(struct clk_dco_data *data)
++{
++	const struct dco_reg_desc *desc = &dco_reg_desc[data->loc];
++	u32 val;
++
++	return regmap_read_poll_timeout_atomic(data->clkr.regmap, desc->reg_dco_1, val,
++					       FIELD_GET(ISO_DCO_1_DCO_CAL_DONE, val), 0, 1000);
++}
++
++static u32 dco_get_dco_count_latch(struct clk_dco_data *data)
++{
++	const struct dco_reg_desc *desc = &dco_reg_desc[data->loc];
++	u32 val;
++
++	val = clk_regmap_read(&data->clkr, desc->reg_dco_1);
++	return FIELD_GET(ISO_DCO_1_DCO_COUNT_LATCH, val);
++}
++
++static u32 dco_get_xtal_count_latch(struct clk_dco_data *data)
++{
++	const struct dco_reg_desc *desc = &dco_reg_desc[data->loc];
++	u32 val;
++
++	val = clk_regmap_read(&data->clkr, desc->reg_dco_1);
++	return FIELD_GET(ISO_DCO_1_XTAL_COUNT_LATCH, val);
++}
++
++static int dco_get_dco_cnt(struct clk_dco_data *data, u32 target, u32 *count)
++{
++	int ret;
++
++	dco_set_dco_sel(data, 0);
++	dco_set_osc_count_limit(data, target);
++	dco_clear_cal_data(data);
++
++	dco_set_cal_en(data, 0);
++	dco_set_cal_en(data, 1);
++
++	ret = dco_wait_cal_done(data);
++	if (ret)
++		return ret;
++
++	*count = dco_get_dco_count_latch(data);
++	return 0;
++}
++
++static int dco_get_xtal_cnt(struct clk_dco_data *data, u32 target, u32 *count)
++{
++	int ret;
++
++	dco_set_dco_sel(data, 1);
++	dco_set_osc_count_limit(data, target);
++	dco_clear_cal_data(data);
++
++	dco_set_cal_en(data, 0);
++	dco_set_cal_en(data, 1);
++
++	ret = dco_wait_cal_done(data);
++	if (ret)
++		return ret;
++
++	*count = dco_get_xtal_count_latch(data);
++
++	return 0;
++}
++
++static int dco_calibrate(struct clk_dco_data *data, u32 sig, u32 target, u32 *dco_count)
++{
++	int retry_left = 30;
++	u32 v = 0;
++
++	pll_etn_osc_set_osc_sig(data->pll_etn_osc, sig);
++
++	dco_set_xtal_off(data, 0);
++	while (retry_left-- > 0 && dco_get_dco_cnt(data, target, &v))
++		pll_etn_osc_set_osc_rstb(data->pll_etn_osc);
++
++	if (dco_count)
++		*dco_count = v;
++
++	return retry_left < 0 ? -ETIMEDOUT : 0;
++}
++
++static int evaluate_sig_delta(u32 target, u32 cnt)
++{
++	u32 v;
++
++	v = 10000 * cnt / target;
++
++	if (v > 10074)
++		return -1;
++	if (v < 10000)
++		return 1;
++	return 0;
++}
++
++static int __dco_recalibrate(struct clk_dco_data *data, u32 target, u32 *dco)
++{
++	u32 dco_cnt = 0;
++	int retry_left = 500;
++	int ret;
++	u32 sig = 0x40;
++	int delta = 0;
++
++	do {
++		ret = dco_calibrate(data, sig, target, &dco_cnt);
++		if (ret)
++			return ret;
++
++		delta = evaluate_sig_delta(target, dco_cnt);
++		if (delta == 0) {
++			*dco = dco_cnt;
++			return 0;
++		}
++
++		pr_debug("%pC: %s: sig=%02x, dco_count=%03x, delta=%d\n",
++			data->clkr.hw.clk, __func__, sig, dco_cnt, delta);
++
++		sig += delta;
++
++	} while (retry_left-- > 0);
++
++	dco_calibrate(data, 0x40, target, NULL);
++	return -EINVAL;
++}
++
++static int dco_get_xtal_cnt_locked(struct clk_dco_data *data, u32 target)
++{
++	unsigned long flags;
++	u32 count;
++	int ret;
++
++	/* if next calibration starts, ignore this */
++	ret = spin_trylock_irqsave(&dco_lock, flags);
++	if (!ret)
++		return -EBUSY;
++
++	ret = dco_get_xtal_cnt(data, target, &count);
++	spin_unlock_irqrestore(&dco_lock, flags);
++	return ret ?: count;
++}
++
++static int dco_recalibrate(struct clk_dco_data *data)
++{
++	int ret;
++	unsigned long flags;
++	u32 target = 0x800;
++	u32 dco;
++	ktime_t s;
++
++	if (!data->pll_etn_osc)
++		return -EINVAL;
++
++	s = ktime_get();
++	spin_lock_irqsave(&dco_lock, flags);
++	ret = __dco_recalibrate(data, target, &dco);
++	spin_unlock_irqrestore(&dco_lock, flags);
++
++	pr_debug("%pC: calibrate takes %lld us\n", data->clkr.hw.clk,
++		 ktime_to_us(ktime_sub(ktime_get(), s)));
++	pr_debug("%pC: sig=%02x, dco=%03x, errno=%d, (xtal=%03x)\n", data->clkr.hw.clk,
++		 pll_etn_osc_get_osc_sig(data->pll_etn_osc), dco, ret,
++		 dco_get_xtal_cnt_locked(data, target));
++
++	return ret;
++}
++
++static int clk_dco_prepare(struct clk_hw *hw)
++{
++	struct clk_dco_data *data = to_clk_dco(hw);
++
++	return dco_recalibrate(data);
++}
++
++static void clk_dco_unprepare(struct clk_hw *hw)
++{}
++
++const struct clk_ops clk_dco_ops = {
++	.prepare = clk_dco_prepare,
++	.unprepare = clk_dco_unprepare,
++};
++EXPORT_SYMBOL_GPL(clk_dco_ops);
++
++MODULE_LICENSE("GPL");
++MODULE_AUTHOR("Cheng-Yu Lee <cylee12@realtek.com>");
+diff --git a/drivers/clk/realtek/clk-dco.h b/drivers/clk/realtek/clk-dco.h
+new file mode 100644
+index 0000000..df49633
+--- /dev/null
++++ b/drivers/clk/realtek/clk-dco.h
+@@ -0,0 +1,24 @@
++/* SPDX-License-Identifier: GPL-2.0-only */
++/*
++ * Copyright (c) 2022 Realtek Semiconductor Corp.
++ */
++
++#ifndef __CLK_REALTEK_CLK_DCO_H
++#define __CLK_REALTEK_CLK_DCO_H
++
++#include <linux/clk-provider.h>
++#include <linux/types.h>
++#include "clk-regmap.h"
++
++struct clk_dco_data {
++	struct clk_regmap clkr;
++	u32 loc;
++	struct clk_regmap *pll_etn_osc;
++};
++
++#define to_clk_dco(_hw) container_of(_hw, struct clk_dco_data, clkr.hw)
++#define __clk_dco_hw(_ptr)  ((_ptr)->clkr.hw)
++
++extern const struct clk_ops clk_dco_ops;
++
++#endif
+diff --git a/drivers/clk/realtek/clk-pll-dif.c b/drivers/clk/realtek/clk-pll-dif.c
+new file mode 100644
+index 0000000..68364f1
+--- /dev/null
++++ b/drivers/clk/realtek/clk-pll-dif.c
+@@ -0,0 +1,191 @@
++// SPDX-License-Identifier: GPL-2.0-only
++/*
++ * Copyright (c) 2019 Realtek Semiconductor Corporation
++ * Author: Cheng-Yu Lee <cylee12@realtek.com>
++ */
++
++#include <linux/clk-provider.h>
++#include <linux/clk.h>
++#include <linux/spinlock.h>
++#include <linux/delay.h>
++#include "common.h"
++#include "clk-pll.h"
++
++#define PLL_ADTV1   0x0
++#define PLL_ADTV2   0x4
++#define PLL_ADTV3   0x8
++#define PLL_ADTV4   0xc
++#define PLL_ADTV5   (-0xc)
++#define PLL_ADTV6   (-0x8)
++
++#define PLL_SSC_DIG_PLLDIF0   0x0
++#define PLL_SSC_DIG_PLLDIF1   0x4
++#define PLL_SSC_DIG_PLLDIF2   0x8
++#define PLL_SSC_DIG_PLLDIF3   0xc
++#define PLL_SSC_DIG_PLLDIF4   0x10
++#define PLL_SSC_DIG_PLLDIF5   0x14
++#define PLL_SSC_DIG_PLLDIF_DBG1   (0x18)
++#define PLL_SSC_DIG_PLLDIF_DBG2   (0x1c)
++
++static int clk_pll_dif_enable(struct clk_hw *hw)
++{
++	struct clk_pll_dif *pll = to_clk_pll_dif(hw);
++
++	pr_debug("%pC: %s\n", hw->clk, __func__);
++	pll->status = 1;
++
++	clk_regmap_write(&pll->clkr, pll->pll_ofs + PLL_ADTV4, pll->adtv_conf[0]);
++	clk_regmap_write(&pll->clkr, pll->pll_ofs + PLL_ADTV3, pll->adtv_conf[1]);
++	clk_regmap_write(&pll->clkr, pll->pll_ofs + PLL_ADTV2, pll->adtv_conf[2]);
++	clk_regmap_write(&pll->clkr, pll->pll_ofs + PLL_ADTV1, pll->adtv_conf[3]);
++	udelay(100);
++
++	clk_regmap_write(&pll->clkr, pll->pll_ofs + PLL_ADTV3, pll->adtv_conf[4]);
++	udelay(50);
++
++	clk_regmap_write(&pll->clkr, pll->pll_ofs + PLL_ADTV3, pll->adtv_conf[5]);
++	udelay(200);
++
++	clk_regmap_write(&pll->clkr, pll->pll_ofs + PLL_ADTV4, pll->adtv_conf[6]);
++	udelay(100);
++
++	clk_regmap_write(&pll->clkr, pll->pll_ofs + PLL_ADTV2, pll->adtv_conf[7]);
++
++	/* ssc control */
++	clk_regmap_write(&pll->clkr, pll->ssc_ofs + PLL_SSC_DIG_PLLDIF0, 0x00000004);
++	clk_regmap_write(&pll->clkr, pll->ssc_ofs + PLL_SSC_DIG_PLLDIF1, 0x00006800);
++	clk_regmap_write(&pll->clkr, pll->ssc_ofs + PLL_SSC_DIG_PLLDIF3, 0x00000000);
++	clk_regmap_write(&pll->clkr, pll->ssc_ofs + PLL_SSC_DIG_PLLDIF4, 0x00000000);
++	clk_regmap_write(&pll->clkr, pll->ssc_ofs + PLL_SSC_DIG_PLLDIF2, 0x001e1f98);
++	clk_regmap_write(&pll->clkr, pll->ssc_ofs + PLL_SSC_DIG_PLLDIF0, 0x00000005);
++
++	return 0;
++}
++
++static void clk_pll_dif_disable(struct clk_hw *hw)
++{
++	struct clk_pll_dif *pll = to_clk_pll_dif(hw);
++
++	pr_debug("%pC: %s\n", hw->clk, __func__);
++
++	clk_regmap_update_bits(&pll->clkr, pll->pll_ofs + PLL_ADTV2, 0x00080000, 0x0);
++	clk_regmap_update_bits(&pll->clkr, pll->pll_ofs + PLL_ADTV3, 0x00400C03, 0x0);
++	clk_regmap_update_bits(&pll->clkr, pll->pll_ofs + PLL_ADTV4, 0x00000038, 0x0);
++
++	clk_regmap_write(&pll->clkr, pll->ssc_ofs + PLL_SSC_DIG_PLLDIF0, 0x00000004);
++	pll->status = 0;
++}
++
++static int clk_pll_dif_is_enabled(struct clk_hw *hw)
++{
++	struct clk_pll_dif *pll = to_clk_pll_dif(hw);
++
++	return pll->status;
++}
++
++static void clk_pll_dif_disable_unused(struct clk_hw *hw)
++{
++	pr_info("%pC: %s\n", hw->clk, __func__);
++	clk_pll_dif_disable(hw);
++}
++
++const struct clk_ops clk_pll_dif_ops = {
++	.enable           = clk_pll_dif_enable,
++	.disable          = clk_pll_dif_disable,
++	.disable_unused   = clk_pll_dif_disable_unused,
++	.is_enabled       = clk_pll_dif_is_enabled,
++};
++EXPORT_SYMBOL_GPL(clk_pll_dif_ops);
++
++static int clk_pll_dif_v2_enable(struct clk_hw *hw)
++{
++	struct clk_pll_dif *pll = to_clk_pll_dif(hw);
++
++	pr_debug("%pC: %s\n", hw->clk, __func__);
++
++	pll->status = 1;
++
++	clk_regmap_write(&pll->clkr, pll->pll_ofs + PLL_ADTV6, 0x000000b0);
++	udelay(100);
++
++	clk_regmap_write(&pll->clkr, pll->pll_ofs + PLL_ADTV6, 0x000200b0);
++	udelay(100);
++
++	clk_regmap_write(&pll->clkr, pll->pll_ofs + PLL_ADTV6, 0x000300b0);
++	udelay(100);
++
++	switch (pll->freq) {
++	case 216000000:
++		clk_regmap_write(&pll->clkr, pll->pll_ofs + PLL_ADTV6, 0x000305bf);
++		clk_regmap_write(&pll->clkr, pll->pll_ofs + PLL_ADTV3, 0xd4490903);
++		clk_regmap_write(&pll->clkr, pll->pll_ofs + PLL_ADTV2, 0x00100868);
++		clk_regmap_write(&pll->clkr, pll->pll_ofs + PLL_ADTV1, 0x03002076);
++		break;
++
++	case 186600000:
++	default:
++		clk_regmap_write(&pll->clkr, pll->pll_ofs + PLL_ADTV6, 0x000300bf);
++		clk_regmap_write(&pll->clkr, pll->pll_ofs + PLL_ADTV3, 0xd4410780);
++		clk_regmap_write(&pll->clkr, pll->pll_ofs + PLL_ADTV2, 0x00100828);
++		clk_regmap_write(&pll->clkr, pll->pll_ofs + PLL_ADTV1, 0x41002076);
++		pll->freq = 186600000;
++		break;
++	}
++
++	/* improve ifadc */
++	clk_regmap_update_bits(&pll->clkr, pll->pll_ofs + PLL_ADTV1, 0x3800, 0x2800);
++	clk_regmap_update_bits(&pll->clkr, pll->pll_ofs + PLL_ADTV5, 0x70000, 0x50000);
++
++	return 0;
++}
++
++static void clk_pll_dif_v2_disable(struct clk_hw *hw)
++{
++	struct clk_pll_dif *pll = to_clk_pll_dif(hw);
++
++	pr_debug("%pC: %s\n", hw->clk, __func__);
++
++	clk_regmap_write(&pll->clkr, pll->pll_ofs + PLL_ADTV6, 0);
++
++	pll->status = 0;
++}
++
++static void clk_pll_dif_v2_disable_unused(struct clk_hw *hw)
++{
++	pr_info("%pC: %s\n", hw->clk, __func__);
++	clk_pll_dif_v2_disable(hw);
++}
++
++static long clk_pll_dif_v2_round_rate(struct clk_hw *hw, unsigned long rate,
++				      unsigned long *parent_rate)
++{
++	return (rate < 216000000 ? 186600000 : 216000000);
++}
++
++static unsigned long clk_pll_dif_v2_recalc_rate(struct clk_hw *hw,
++					 unsigned long parent_rate)
++{
++	struct clk_pll_dif *pll = to_clk_pll_dif(hw);
++
++	return pll->freq;
++}
++
++static int clk_pll_dif_v2_set_rate(struct clk_hw *hw, unsigned long rate,
++			    unsigned long parent_rate)
++{
++	struct clk_pll_dif *pll = to_clk_pll_dif(hw);
++
++	pll->freq = rate;
++	return 0;
++}
++
++const struct clk_ops clk_pll_dif_v2_ops = {
++	.set_rate         = clk_pll_dif_v2_set_rate,
++	.recalc_rate      = clk_pll_dif_v2_recalc_rate,
++	.round_rate       = clk_pll_dif_v2_round_rate,
++	.enable           = clk_pll_dif_v2_enable,
++	.disable          = clk_pll_dif_v2_disable,
++	.disable_unused   = clk_pll_dif_v2_disable_unused,
++	.is_enabled       = clk_pll_dif_is_enabled,
++};
++EXPORT_SYMBOL_GPL(clk_pll_dif_v2_ops);
+diff --git a/drivers/clk/realtek/clk-pll-mmc.c b/drivers/clk/realtek/clk-pll-mmc.c
+new file mode 100644
+index 0000000..d5d34d6
+--- /dev/null
++++ b/drivers/clk/realtek/clk-pll-mmc.c
+@@ -0,0 +1,322 @@
++// SPDX-License-Identifier: GPL-2.0-only
++/*
++ * Copyright (C) 2021 Realtek Semiconductor Corporation
++ * Author: Cheng-Yu Lee <cylee12@realtek.com>
++ */
++
++#include <linux/clk-provider.h>
++#include <linux/module.h>
++#include "common.h"
++#include "clk-pll.h"
++
++static inline u32 get_phrt0(struct clk_pll_mmc *clkm)
++{
++	return (clk_regmap_read(&clkm->clkr, clkm->pll_ofs) >> 1) & 0x1;
++}
++
++static inline void set_phrt0(struct clk_pll_mmc *clkm, u32 val)
++{
++	clk_regmap_update_bits(&clkm->clkr, clkm->pll_ofs, 0x00000002, val << 1);
++}
++
++static inline u32 get_phsel(struct clk_pll_mmc *clkm, int id)
++{
++	u32 sft = id ? 8 : 3;
++
++	return (clk_regmap_read(&clkm->clkr, clkm->pll_ofs) >> sft) & 0x1f;
++}
++
++static inline void set_phsel(struct clk_pll_mmc *clkm, int id, u32 val)
++{
++	u32 sft = id ? 8 : 3;
++
++	clk_regmap_update_bits(&clkm->clkr, clkm->pll_ofs, 0x1f << sft, val << sft);
++}
++
++static inline void set_sscpll_rs(struct clk_pll_mmc *clkm, u32 val)
++{
++	clk_regmap_update_bits(&clkm->clkr, clkm->pll_ofs + 4, 0x00001c00, val << 10);
++}
++
++static inline void set_sscpll_icp(struct clk_pll_mmc *clkm, u32 val)
++{
++	clk_regmap_update_bits(&clkm->clkr, clkm->pll_ofs + 4, 0x000003e0, val << 5);
++}
++
++static inline void set_ssc_div_ext_f(struct clk_pll_mmc *clkm, u32 val)
++{
++        clk_regmap_update_bits(&clkm->clkr, clkm->pll_ofs + 4, 0x03ffe000, val << 13);
++}
++static inline void set_pi_ibselh(struct clk_pll_mmc *clkm, u32 val)
++{
++        clk_regmap_update_bits(&clkm->clkr, clkm->pll_ofs + 4, 0x18000000, val << 27);
++}
++static inline void set_ssc_div_n(struct clk_pll_mmc *clkm, u32 val)
++{
++	clk_regmap_update_bits(&clkm->clkr, clkm->pll_ofs + 8, 0x03ff0000, val << 16);
++}
++static inline void set_ssc_div_n_2(struct clk_pll_mmc *clkm, u32 val)
++{
++        clk_regmap_update_bits(&clkm->clkr, clkm->pll_ofs + 8, 0x00ff0000, val << 16);
++}
++static inline u32 get_ssc_div_n(struct clk_pll_mmc *clkm)
++{
++	return (clk_regmap_read(&clkm->clkr, clkm->pll_ofs + 8) >> 16) & 0x3ff;
++}
++static inline u32 get_ssc_div_ext_f(struct clk_pll_mmc *clkm)
++{
++        return (clk_regmap_read(&clkm->clkr, clkm->pll_ofs + 4) >> 13) & 0x1fff;
++}
++
++static inline void set_pow_ctl(struct clk_pll_mmc *clkm, u32 val)
++{
++	clk_regmap_write(&clkm->clkr, clkm->pll_ofs + 0xc, val);
++}
++
++static inline u32 get_pow_ctl(struct clk_pll_mmc *clkm)
++{
++	return clk_regmap_read(&clkm->clkr, clkm->pll_ofs + 0xc);
++}
++
++static int clk_pll_mmc_phase_set_phase(struct clk_hw *hw, int degrees)
++{
++	struct clk_hw *hwp = clk_hw_get_parent(hw);
++	struct clk_pll_mmc *clkm = to_clk_pll_mmc(hwp);
++	int phase_id = (hw - &clkm->phase0_hw) ? 1 : 0;
++	u32 val;
++
++	val = DIV_ROUND_CLOSEST(degrees * 100, 1125);
++	set_phsel(clkm, phase_id, val);
++
++	pr_debug("%pC: %s: id=%d, degrees=%d, reg=%08x\n", hw->clk, __func__, phase_id, degrees, val);
++	udelay(10);
++	return 0;
++}
++
++static int clk_pll_mmc_phase_get_phase(struct clk_hw *hw)
++{
++	struct clk_hw *hwp = clk_hw_get_parent(hw);
++	struct clk_pll_mmc *clkm = to_clk_pll_mmc(hwp);
++	int phase_id = (hw - &clkm->phase0_hw) ? 1 : 0;
++	u32 val;
++
++	val = get_phsel(clkm, phase_id);
++	val = DIV_ROUND_CLOSEST(val * 360, 32);
++
++	pr_debug("%pC: %s: id=%d, degrees=%d\n", hw->clk, __func__, phase_id, val);
++	return val;
++}
++
++const struct clk_ops clk_pll_mmc_phase_ops = {
++	.set_phase = clk_pll_mmc_phase_set_phase,
++	.get_phase = clk_pll_mmc_phase_get_phase,
++};
++EXPORT_SYMBOL_GPL(clk_pll_mmc_phase_ops);
++
++static int clk_pll_mmc_prepare(struct clk_hw *hw)
++{
++	struct clk_pll_mmc *clkm = to_clk_pll_mmc(hw);
++
++	set_pow_ctl(clkm, 7);
++	return 0;
++}
++
++static void clk_pll_mmc_unprepare(struct clk_hw *hw)
++{
++	struct clk_pll_mmc *clkm = to_clk_pll_mmc(hw);
++
++	set_pow_ctl(clkm, 0);
++}
++
++static int clk_pll_mmc_is_prepared(struct clk_hw *hw)
++{
++	struct clk_pll_mmc *clkm = to_clk_pll_mmc(hw);
++
++	return get_pow_ctl(clkm) != 0x0;
++}
++
++static void clk_pll_mmc_unprepare_unused(struct clk_hw *hw)
++{
++	pr_err("%s\n", __func__);
++}
++
++static int clk_pll_mmc_enable(struct clk_hw *hw)
++{
++	struct clk_pll_mmc *clkm = to_clk_pll_mmc(hw);
++
++	set_phrt0(clkm, 1);
++	udelay(10);
++	return 0;
++}
++
++static void clk_pll_mmc_disable(struct clk_hw *hw)
++{
++	struct clk_pll_mmc *clkm = to_clk_pll_mmc(hw);
++
++	set_phrt0(clkm, 0);
++	udelay(10);
++}
++
++static int clk_pll_mmc_is_enabled(struct clk_hw *hw)
++{
++	struct clk_pll_mmc *clkm = to_clk_pll_mmc(hw);
++
++	return get_phrt0(clkm) == 0x1;
++}
++
++static void clk_pll_mmc_disable_unused(struct clk_hw *hw)
++{
++	pr_err("%s\n", __func__);
++}
++
++static unsigned long clk_pll_mmc_recalc_rate(struct clk_hw *hw, unsigned long parent_rate)
++{
++	struct clk_pll_mmc *clkm = to_clk_pll_mmc(hw);
++	u32 val = get_ssc_div_n(clkm);
++	u32 ext_f = get_ssc_div_ext_f(clkm);
++
++	return parent_rate / 4 * (val + 2) + (parent_rate / 4 * ext_f) / 8192;
++}
++
++static u32 eval_ssc_div_n(struct clk_pll_mmc *clkm, unsigned long rate)
++{
++	/* In Realtek platform, always use 0xa6 fixed pll and use variant
++	 * divider to calculate the wanted clk rate
++	 */
++	return 0xa6;
++}
++
++static int clk_pll_mmc_set_rate(struct clk_hw *hw, unsigned long rate,
++				unsigned long parent_rate)
++{
++	struct clk_pll_mmc *clkm = to_clk_pll_mmc(hw);
++	u32 val = eval_ssc_div_n(clkm, rate);
++
++	set_pow_ctl(clkm, 6);
++	set_ssc_div_n(clkm, val);
++
++	switch (val) {
++	case 53 ... 97:
++		set_sscpll_rs(clkm, 5);
++		if (clkm->set_rate_val_53_97_set_ipc)
++			set_sscpll_icp(clkm, 0);
++		break;
++	case 98 ... 237:
++		set_sscpll_rs(clkm, 5);
++		set_sscpll_icp(clkm, 1);
++		break;
++	}
++	set_pow_ctl(clkm, 7);
++	udelay(60);
++
++	pr_debug("%pC: %s: pll_emmc1=0x%x, pll_emmc2=0x%x, pll_emmc3=0x%x, pll_emmc4=0x%x\n",
++		hw->clk,
++		__func__,
++		clk_regmap_read(&clkm->clkr, clkm->pll_ofs),
++		clk_regmap_read(&clkm->clkr, clkm->pll_ofs + 4),
++		clk_regmap_read(&clkm->clkr, clkm->pll_ofs + 8),
++		clk_regmap_read(&clkm->clkr, clkm->pll_ofs + 0xc));
++
++	return 0;
++}
++
++static long clk_pll_mmc_round_rate(struct clk_hw *hw, unsigned long rate,
++				   unsigned long *parent_rate)
++{
++	u32 val = DIV_ROUND_CLOSEST(rate * 4, *parent_rate);
++
++	return *parent_rate * val / 4;
++}
++
++const struct clk_ops clk_pll_mmc_ops = {
++	.prepare          = clk_pll_mmc_prepare,
++	.unprepare        = clk_pll_mmc_unprepare,
++	.is_prepared      = clk_pll_mmc_is_prepared,
++	.unprepare_unused = clk_pll_mmc_unprepare_unused,
++	.enable           = clk_pll_mmc_enable,
++	.disable          = clk_pll_mmc_disable,
++	.is_enabled       = clk_pll_mmc_is_enabled,
++	.disable_unused   = clk_pll_mmc_disable_unused,
++	.recalc_rate      = clk_pll_mmc_recalc_rate,
++	.set_rate         = clk_pll_mmc_set_rate,
++	.round_rate       = clk_pll_mmc_round_rate,
++};
++EXPORT_SYMBOL_GPL(clk_pll_mmc_ops);
++
++static u32 eval_ssc_div_n_2(struct clk_pll_mmc *clkm, unsigned long rate)
++{
++	return 0x1b;
++}
++
++static int clk_pll_mmc_v2_set_rate(struct clk_hw *hw, unsigned long rate,
++                            unsigned long parent_rate)
++{
++        struct clk_pll_mmc *clkm = to_clk_pll_mmc(hw);
++        u32 val = eval_ssc_div_n_2(clkm, rate);
++
++	clk_regmap_update_bits(&clkm->clkr, clkm->ssc_dig_ofs, 0x100, 0x0 << 8);
++
++	// 4. Set PLL_EMMC3_ssc_div_n, PLL_EMMC2_ssc_div_ext_f
++	set_ssc_div_n_2(clkm, val);
++	set_ssc_div_ext_f(clkm, 1517);
++
++	switch (val) {
++        case 31 ... 46:
++		set_pi_ibselh(clkm, 3);
++                set_sscpll_rs(clkm, 3);
++		set_sscpll_icp(clkm, 2);
++                break;
++	case 20 ... 30:
++                set_pi_ibselh(clkm, 2);
++                set_sscpll_rs(clkm, 3);
++                set_sscpll_icp(clkm, 1);
++                break;
++	case 10 ... 19:
++                set_pi_ibselh(clkm, 1);
++                set_sscpll_rs(clkm, 2);
++                set_sscpll_icp(clkm, 1);
++                break;
++        case 5 ... 9:
++		set_pi_ibselh(clkm, 0);
++                set_sscpll_rs(clkm, 2);
++                set_sscpll_icp(clkm, 0);
++                break;
++        }
++
++	clk_regmap_update_bits(&clkm->clkr, clkm->ssc_dig_ofs + 0xc, 0x1fe000, 27 << 13);
++	clk_regmap_update_bits(&clkm->clkr, clkm->ssc_dig_ofs + 0xc, 0x1fff, 321);
++	clk_regmap_update_bits(&clkm->clkr, clkm->ssc_dig_ofs + 0x10, 0x1fffff, 5985);
++	clk_regmap_update_bits(&clkm->clkr, clkm->ssc_dig_ofs, 0x2, 0x1 << 1);
++
++	//5.6.7.
++	clk_regmap_update_bits(&clkm->clkr, clkm->ssc_dig_ofs, 0x1, 0x1);
++	clk_regmap_update_bits(&clkm->clkr, clkm->ssc_dig_ofs, 0x1, 0x0);
++	clk_regmap_update_bits(&clkm->clkr, clkm->ssc_dig_ofs, 0x100, 0x1 << 8);
++	udelay(10);
++
++	pr_debug("%pC: %s: pll_emmc1=0x%x, pll_emmc2=0x%x, pll_emmc3=0x%x, pll_emmc4=0x%x\n",
++                hw->clk,
++                __func__,
++                clk_regmap_read(&clkm->clkr, clkm->pll_ofs),
++                clk_regmap_read(&clkm->clkr, clkm->pll_ofs + 4),
++                clk_regmap_read(&clkm->clkr, clkm->pll_ofs + 8),
++                clk_regmap_read(&clkm->clkr, clkm->pll_ofs + 0xc));
++
++	return 0;
++}
++
++const struct clk_ops clk_pll_mmc_v2_ops = {
++	.prepare          = clk_pll_mmc_prepare,
++	.unprepare        = clk_pll_mmc_unprepare,
++	.is_prepared      = clk_pll_mmc_is_prepared,
++	.unprepare_unused = clk_pll_mmc_unprepare_unused,
++	.enable           = clk_pll_mmc_enable,
++	.disable          = clk_pll_mmc_disable,
++	.is_enabled       = clk_pll_mmc_is_enabled,
++	.disable_unused   = clk_pll_mmc_disable_unused,
++	.recalc_rate      = clk_pll_mmc_recalc_rate,
++	.set_rate         = clk_pll_mmc_v2_set_rate,
++	.round_rate       = clk_pll_mmc_round_rate,
++};
++EXPORT_SYMBOL_GPL(clk_pll_mmc_v2_ops);
++MODULE_LICENSE("GPL v2");
+diff --git a/drivers/clk/realtek/clk-pll-psaud.c b/drivers/clk/realtek/clk-pll-psaud.c
+new file mode 100644
+index 0000000..fb0c48e
+--- /dev/null
++++ b/drivers/clk/realtek/clk-pll-psaud.c
+@@ -0,0 +1,122 @@
++// SPDX-License-Identifier: GPL-2.0-only
++/*
++ * clk-pll-psaud.c - PLL_PSAUDXA
++ *
++ * Copyright (c) 2019 Realtek Semiconductor Corporation
++ * Author: Cheng-Yu Lee <cylee12@realtek.com>
++ */
++
++#include <linux/clk-provider.h>
++#include "common.h"
++#include "clk-pll.h"
++
++static int clk_pll_psaud_enable(struct clk_hw *hw)
++{
++	struct clk_pll_psaud *pll = to_clk_pll_psaud(hw);
++	u32 mask = 0, val = 0;
++
++	if (pll->id == CLK_PLL_PSAUD1A) {
++		mask = 0x3;
++		val = 0x1;
++	} else {
++		mask = 0xc;
++		val = 0x4;
++	}
++	clk_regmap_update_bits(&pll->clkr, pll->reg + 4, mask, val);
++	return 0;
++}
++
++static void clk_pll_psaud_disable(struct clk_hw *hw)
++{
++	struct clk_pll_psaud *pll = to_clk_pll_psaud(hw);
++	u32 mask = 0, val = 0;
++
++	if (pll->id == CLK_PLL_PSAUD1A) {
++		mask = 0x3;
++		val = 0x3;
++	} else {
++		mask = 0xc;
++		val = 0xc;
++	}
++	clk_regmap_update_bits(&pll->clkr, pll->reg + 4, mask, val);
++}
++
++static void clk_pll_psaud_disable_unused(struct clk_hw *hw)
++{
++	pr_info("%pC: %s\n", hw->clk, __func__);
++	clk_pll_psaud_disable(hw);
++}
++
++static int clk_pll_psaud_is_enabled(struct clk_hw *hw)
++{
++	struct clk_pll_psaud *pll = to_clk_pll_psaud(hw);
++	u32 val;
++
++	val = clk_regmap_read(&pll->clkr, pll->reg + 4);
++	if (pll->id == CLK_PLL_PSAUD1A)
++		val &= 0x3;
++	else
++		val >>= 2;
++	return val == 0x1;
++}
++
++static long clk_pll_psaud_round_rate(struct clk_hw *hw,
++				     unsigned long rate,
++				     unsigned long *parent_rate)
++{
++	if (45158400 == rate)
++		return rate;
++	return 49192000;
++}
++
++static int clk_pll_psaud_set_rate(struct clk_hw *hw,
++				  unsigned long rate,
++				  unsigned long parent_rate)
++{
++	struct clk_pll_psaud *pll = to_clk_pll_psaud(hw);
++	u32 rsel = 0;
++	u32 mask = 0, val = 0;
++
++	if (WARN_ON_ONCE(rate != 45158400 && rate != 49192000))
++		return -EINVAL;
++
++	if (rate == 45158400)
++		rsel = 1;
++	if (pll->id == CLK_PLL_PSAUD1A) {
++		val  = 0x6a0 | (rsel << 8);
++		mask = 0x7e0;
++	} else {
++		val  = 0x19 | (rsel << 2);
++		mask = 0x1f;
++	}
++	clk_regmap_update_bits(&pll->clkr, pll->reg, mask, val);
++	return 0;
++}
++
++static unsigned long clk_pll_psaud_recalc_rate(struct clk_hw *hw,
++					       unsigned long parent_rate)
++{
++	struct clk_pll_psaud *pll = to_clk_pll_psaud(hw);
++	u32 val;
++	u32 rsel = 0;
++
++	val = clk_regmap_read(&pll->clkr, pll->reg);
++
++	if (pll->id == CLK_PLL_PSAUD1A)
++		rsel = !!(val & BIT(8));
++	else
++		rsel = !!(val & BIT(2));
++
++	return rsel ? 45158400 : 49192000;
++}
++
++const struct clk_ops clk_pll_psaud_ops = {
++	.enable         = clk_pll_psaud_enable,
++	.disable        = clk_pll_psaud_disable,
++	.disable_unused = clk_pll_psaud_disable_unused,
++	.is_enabled     = clk_pll_psaud_is_enabled,
++	.set_rate       = clk_pll_psaud_set_rate,
++	.round_rate     = clk_pll_psaud_round_rate,
++	.recalc_rate    = clk_pll_psaud_recalc_rate,
++};
++EXPORT_SYMBOL_GPL(clk_pll_psaud_ops);
+diff --git a/drivers/clk/realtek/clk-pll.c b/drivers/clk/realtek/clk-pll.c
+new file mode 100644
+index 0000000..a7a32ba
+--- /dev/null
++++ b/drivers/clk/realtek/clk-pll.c
+@@ -0,0 +1,426 @@
++// SPDX-License-Identifier: GPL-2.0-only
++/*
++ * Copyright (C) 2017-2018 Realtek Semiconductor Corporation
++ * Author: Cheng-Yu Lee <cylee12@realtek.com>
++ */
++
++#include <linux/io.h>
++#include <linux/slab.h>
++#include <linux/clk-provider.h>
++#include <linux/clk.h>
++#include <linux/spinlock.h>
++#include <linux/delay.h>
++#include "common.h"
++#include "clk-pll.h"
++
++static inline int __clk_pll_get_pow(struct clk_pll *clkp);
++
++static inline int __clk_pll_set_oc_en(struct clk_pll *clkp)
++{
++	u32 val;
++	u32 pollval;
++
++	val = clk_regmap_read(&clkp->clkr, clkp->ssc_ofs + 0x0);
++	if ((val & 0x7) == 0x5)
++		return 0;
++	clk_regmap_update_bits(&clkp->clkr, clkp->ssc_ofs + 0x0, 0x7, 0x5);
++
++	return regmap_read_poll_timeout(clkp->clkr.regmap, clkp->ssc_ofs + 0x1c,
++		pollval, pollval & BIT(20), 0, 2000);
++}
++
++static inline int __clk_pll_set_pow_on_common(struct clk_pll *clkp)
++{
++	struct clk_regmap *clkr = &clkp->clkr;
++	u32 pow = clk_pll_get_pow_offset(clkp);
++
++	if (clkp->pow_set_rs)
++		clk_regmap_update_bits(clkr, clkp->pll_ofs, clkp->rs_mask, clkp->rs_val);
++
++	clk_regmap_update_bits(clkr, clkp->pll_ofs + pow, 0x7, 0x5);
++	clk_regmap_update_bits(clkr, clkp->pll_ofs + pow, 0x7, 0x7);
++
++	if (clkp->pow_set_analog)
++		clk_regmap_update_bits(clkr, clkp->pll_ofs, clkp->analog_mask, clkp->analog_val);
++
++	udelay(200);
++
++	if (clkp->pow_set_pi_bps)
++		clk_regmap_update_bits(clkr, clkp->pll_ofs, 0x10, 0);
++
++	clk_regmap_update_bits(clkr, clkp->pll_ofs + pow, 0x7, 0x3);
++
++	return clkp->pll_type == CLK_PLL_TYPE_NF_SSC ? __clk_pll_set_oc_en(clkp) : 0;
++}
++
++static inline int __clk_pll_set_pow_on_mno_v2(struct clk_pll *clkp)
++{
++	struct clk_regmap *clkr = &clkp->clkr;
++	u32 pow = clk_pll_get_pow_offset(clkp);
++	u32 val = 0, mask = 0;
++
++	clk_regmap_update_bits(clkr, clkp->pll_ofs + pow, 0x7, 0x5);
++	clk_regmap_update_bits(clkr, clkp->pll_ofs + pow, 0x7, 0x7);
++
++	if (clkp->pow_set_rs) {
++		val  |= clkp->rs_val;
++		mask |= clkp->rs_mask;
++	}
++
++	if (clkp->freq_val) {
++		val  |= clkp->freq_val;
++		mask |= clk_pll_get_freq_mask(clkp);
++	}
++
++	if (mask)
++		clk_regmap_update_bits(clkr, clkp->pll_ofs, mask, val);
++	udelay(200);
++
++	clk_regmap_update_bits(clkr, clkp->pll_ofs + pow, 0x7, 0x3);
++
++	return 0;
++}
++
++static inline int __clk_pll_set_pow_on(struct clk_pll *clkp)
++{
++	/* already powered */
++	if (__clk_pll_get_pow(clkp) > 0)
++		return 0;
++
++	if (clkp->pll_type == CLK_PLL_TYPE_MNO_V2)
++		return __clk_pll_set_pow_on_mno_v2(clkp);
++
++	return __clk_pll_set_pow_on_common(clkp);
++}
++
++static inline int __clk_pll_set_pow_off(struct clk_pll *clkp)
++{
++	struct clk_regmap *clkr = &clkp->clkr;
++	u32 pow = clk_pll_get_pow_offset(clkp);
++
++	clk_regmap_update_bits(clkr, clkp->pll_ofs + pow, 0x7, 0x4);
++	if (clkp->pll_type != CLK_PLL_TYPE_NF_SSC)
++		return 0;
++
++	if (clkp->pow_set_pi_bps)
++		clk_regmap_update_bits(clkr, clkp->pll_ofs, 0x10, 0x10);
++	return 0;
++}
++
++static inline int __clk_pll_get_pow(struct clk_pll *clkp)
++{
++	u32 pow = clk_pll_get_pow_offset(clkp);
++	u32 val;
++
++	if (!clk_pll_has_pow(clkp))
++		return -EINVAL;
++
++	pow = clk_pll_get_pow_offset(clkp);
++	val = clk_regmap_read(&clkp->clkr, clkp->pll_ofs + pow);
++	return !!(val & 0x1);
++}
++
++static u32 __clk_pll_freq_raw_get(struct clk_pll *clkp)
++{
++	u32 val = 0;
++
++	switch (clkp->pll_type) {
++	case CLK_PLL_TYPE_MNO_V2:
++		if (clkp->freq_val) {
++			val = clkp->freq_val;
++			break;
++		}
++		fallthrough;
++	case CLK_PLL_TYPE_MNO:
++		val = clk_regmap_read(&clkp->clkr, clkp->pll_ofs + 0x0);
++		break;
++
++	case CLK_PLL_TYPE_NF:
++		val = clk_regmap_read(&clkp->clkr, clkp->pll_ofs + 0x4);
++		break;
++
++	case CLK_PLL_TYPE_NF_SSC:
++		val = clk_regmap_read(&clkp->clkr, clkp->ssc_ofs + 0x4);
++		break;
++
++	default:
++		break;
++	}
++	return val;
++}
++
++static inline int __clk_pll_freq_set(struct clk_pll *clkp, u32 val)
++{
++	int ret = 0;
++	u32 mask = clk_pll_get_freq_mask(clkp);
++
++	switch (clkp->pll_type) {
++	case CLK_PLL_TYPE_MNO:
++		clk_regmap_update_bits(&clkp->clkr, clkp->pll_ofs, mask, val);
++		break;
++
++	case CLK_PLL_TYPE_MNO_V2:
++		clkp->freq_val = val;
++		break;
++
++	case CLK_PLL_TYPE_NF:
++		clk_regmap_update_bits(&clkp->clkr, clkp->pll_ofs + 0x4, mask, val);
++		if (__clk_pll_get_pow(clkp) > 0) {
++			__clk_pll_set_pow_off(clkp);
++			__clk_pll_set_pow_on(clkp);
++		}
++		break;
++
++	case CLK_PLL_TYPE_NF_SSC:
++		clk_regmap_update_bits(&clkp->clkr, clkp->ssc_ofs + 0x0, 0x7, 0x4);
++		clk_regmap_update_bits(&clkp->clkr, clkp->ssc_ofs + 0x4, mask, val);
++
++		if (__clk_pll_get_pow(clkp) == 0)
++			break;
++
++		ret = __clk_pll_set_oc_en(clkp);
++		break;
++
++	default:
++		ret = -EINVAL;
++		break;
++	}
++	return ret;
++}
++
++static inline int __clk_pll_get_plldiv(struct clk_pll *clkp)
++{
++	u32 val;
++
++	if (clkp->pll_type != CLK_PLL_TYPE_NF_SSC)
++		return 1;
++
++	if (!CLK_OFS_IS_VALID(clkp->pll_ofs))
++		return 1;
++
++	val = (clk_regmap_read(&clkp->clkr, clkp->pll_ofs) >> 22) & 0x7;
++	return val + 1;
++}
++
++static int clk_pll_enable(struct clk_hw *hw)
++{
++	struct clk_pll *clkp = to_clk_pll(hw);
++	int ret = 0;
++
++	if (clk_pll_has_pow(clkp))
++		ret = __clk_pll_set_pow_on(clkp);
++	if (ret)
++		pr_warn("%pC: error in %s: %d\n", hw->clk, __func__, ret);
++	return 0;
++}
++
++static void clk_pll_disable(struct clk_hw *hw)
++{
++	struct clk_pll *clkp = to_clk_pll(hw);
++	int ret = 0;
++
++	if (clk_pll_has_pow(clkp))
++		ret = __clk_pll_set_pow_off(clkp);
++	if (ret)
++		pr_warn("%pC: error in %s: %d\n", hw->clk, __func__, ret);
++}
++
++static void clk_pll_disable_unused(struct clk_hw *hw)
++{
++	pr_info("%pC: %s\n", hw->clk, __func__);
++	clk_pll_disable(hw);
++}
++
++static int clk_pll_is_enabled(struct clk_hw *hw)
++{
++	struct clk_pll *clkp = to_clk_pll(hw);
++
++	return __clk_pll_get_pow(clkp);
++}
++
++static long clk_pll_round_rate(struct clk_hw *hw, unsigned long rate,
++			       unsigned long *parent_rate)
++{
++	struct clk_pll *clkp = to_clk_pll(hw);
++	const struct freq_table *ftblv = NULL;
++	int plldiv = __clk_pll_get_plldiv(clkp);
++
++	ftblv = ftbl_find_by_rate(clkp->freq_tbl, rate * plldiv);
++	return ftblv ? ftblv->rate / plldiv : 0;
++}
++
++static unsigned long clk_pll_recalc_rate(struct clk_hw *hw,
++					 unsigned long parent_rate)
++{
++	struct clk_pll *clkp = to_clk_pll(hw);
++	unsigned long flags = 0;
++	const struct freq_table *fv;
++	u32 raw;
++	int plldiv = __clk_pll_get_plldiv(clkp);
++
++	flags = clk_pll_lock(clkp);
++	raw = __clk_pll_freq_raw_get(clkp);
++	clk_pll_unlock(clkp, flags);
++
++	fv = ftbl_find_by_val_with_mask(clkp->freq_tbl, clkp->freq_mask, raw);
++	return fv ? fv->rate / plldiv : 0;
++}
++
++static int clk_pll_set_rate(struct clk_hw *hw, unsigned long rate,
++			    unsigned long parent_rate)
++{
++	struct clk_pll *clkp = to_clk_pll(hw);
++	unsigned long flags = 0;
++	const struct freq_table *fv;
++	int ret = 0;
++	int plldiv = __clk_pll_get_plldiv(clkp);
++
++	fv = ftbl_find_by_rate(clkp->freq_tbl, rate * plldiv);
++	if (!fv)
++		return -EINVAL;
++
++	pr_debug("%pC: %s: tbl_rate=%ld, reg_val=0x%08x, plldiv=%d, target_rate=%ld\n", hw->clk, __func__,
++		 fv->rate, fv->val, plldiv, rate);
++
++	flags = clk_pll_lock(clkp);
++	ret = __clk_pll_freq_set(clkp, fv->val);
++	clk_pll_unlock(clkp, flags);
++	if (ret)
++		pr_warn("%pC %s: failed to set freq: %d\n", hw->clk, __func__, ret);
++	return 0;
++}
++
++static void __clk_pll_div_set(struct clk_pll_div *clkpd, u32 val)
++{
++	u32 m = (BIT(clkpd->div_width) - 1) << clkpd->div_shift;
++	u32 s = clkpd->div_shift;
++
++	clk_regmap_update_bits(&clkpd->clkp.clkr, clkpd->div_ofs, m, val << s);
++}
++
++static u32 __clk_pll_div_get(struct clk_pll_div *clkpd)
++{
++	u32 m = (BIT(clkpd->div_width) - 1) << clkpd->div_shift;
++	u32 s = clkpd->div_shift;
++
++	return (clk_regmap_read(&clkpd->clkp.clkr, clkpd->div_ofs) & m) >> s;
++}
++
++static long clk_pll_div_round_rate(struct clk_hw *hw, unsigned long rate,
++				   unsigned long *parent_rate)
++{
++	struct clk_pll_div *clkpd = to_clk_pll_div(hw);
++	const struct div_table *dv;
++
++	/* lookup div in dtbl */
++	dv = dtbl_find_by_rate(clkpd->div_tbl, rate);
++	if (!dv)
++		return 0;
++
++	rate *= dv->div;
++	rate = clk_pll_round_rate(hw, rate, parent_rate);
++	return rate / dv->div;
++}
++
++static unsigned long clk_pll_div_recalc_rate(struct clk_hw *hw,
++					     unsigned long parent_rate)
++{
++	struct clk_pll_div *clkpd = to_clk_pll_div(hw);
++	unsigned long rate;
++	const struct div_table *dv;
++	u32 val;
++
++	rate = clk_pll_recalc_rate(hw, parent_rate);
++
++	val = __clk_pll_div_get(clkpd);
++	dv = dtbl_find_by_val(clkpd->div_tbl, val);
++	if (!dv)
++		return 0;
++
++	rate /= dv->div;
++	pr_debug("%pC: %s: current rate=%lu, div=%d, reg_val=0x%x\n",
++		 hw->clk, __func__, rate, dv->div, val);
++
++	return rate;
++}
++
++static int clk_pll_div_set_rate(struct clk_hw *hw, unsigned long rate,
++				unsigned long parent_rate)
++{
++	struct clk *clk = hw->clk;
++	struct clk_pll_div *clkpd = to_clk_pll_div(hw);
++	unsigned long flags;
++	const struct div_table *ndv, *cdv;
++	unsigned long target;
++	u32 cur_d;
++	int ret;
++
++	/* find next in the dtbl */
++	ndv = dtbl_find_by_rate(clkpd->div_tbl, rate);
++	if (!ndv)
++		return -EINVAL;
++
++	target = rate * ndv->div;
++
++	/* find current in the dtbl */
++	cur_d = __clk_pll_div_get(clkpd);
++	cdv = dtbl_find_by_val(clkpd->div_tbl, cur_d);
++	if (!cdv)
++		return -EINVAL;
++
++	pr_debug("%pC: rate=%lu, cdv={%d,0x%x}, ndv={%d,0x%x}\n",
++		 clk, rate, cdv->div, cdv->val, ndv->div, ndv->val);
++
++	flags = clk_pll_div_lock(clkpd);
++
++	/* workaround to prevent glitch */
++#ifdef CONFIG_COMMON_CLK_RTD129X
++	if ((&clkpd->clkp.flags & CLK_PLL_DIV_WORKAROUND) &&
++		ndv->val != cdv->val && (ndv->val == 1 || cdv->val == 1)) {
++
++		pr_debug("%pC: apply rate=%u\n", clk, 1000000000);
++		clk_pll_set_rate(hw, 1000000000, parent_rate);
++
++		pr_debug("%pC: apply dv={%d, 0x%x}\n", clk, ndv->div, ndv->val);
++		__clk_pll_div_set(clkpd, ndv->val);
++		cdv = ndv;
++	}
++#endif
++
++	if (ndv->div > cdv->div)
++		__clk_pll_div_set(clkpd, ndv->val);
++	ret = clk_pll_set_rate(hw, target, parent_rate);
++	if (ndv->div < cdv->div)
++		__clk_pll_div_set(clkpd, ndv->val);
++
++	clk_pll_div_unlock(clkpd, flags);
++
++	return ret;
++}
++
++const struct clk_ops rtk_clk_pll_ops = {
++	.round_rate       = clk_pll_round_rate,
++	.recalc_rate      = clk_pll_recalc_rate,
++	.set_rate         = clk_pll_set_rate,
++	.enable           = clk_pll_enable,
++	.disable          = clk_pll_disable,
++	.disable_unused   = clk_pll_disable_unused,
++	.is_enabled       = clk_pll_is_enabled,
++};
++EXPORT_SYMBOL_GPL(rtk_clk_pll_ops);
++
++const struct clk_ops clk_pll_ro_ops = {
++	.recalc_rate      = clk_pll_recalc_rate,
++};
++EXPORT_SYMBOL_GPL(clk_pll_ro_ops);
++
++const struct clk_ops clk_pll_div_ops = {
++	.round_rate       = clk_pll_div_round_rate,
++	.recalc_rate      = clk_pll_div_recalc_rate,
++	.set_rate         = clk_pll_div_set_rate,
++	.enable           = clk_pll_enable,
++	.disable          = clk_pll_disable,
++	.disable_unused   = clk_pll_disable_unused,
++	.is_enabled       = clk_pll_is_enabled,
++};
++EXPORT_SYMBOL_GPL(clk_pll_div_ops);
+diff --git a/drivers/clk/realtek/clk-pll.h b/drivers/clk/realtek/clk-pll.h
+new file mode 100644
+index 0000000..249ee57
+--- /dev/null
++++ b/drivers/clk/realtek/clk-pll.h
+@@ -0,0 +1,195 @@
++/* SPDX-License-Identifier: GPL-2.0-only */
++/*
++ * Copyright (C) 2017-2019 Realtek Semiconductor Corporation
++ * Author: Cheng-Yu Lee <cylee12@realtek.com>
++ */
++
++#ifndef __CLK_REALTEK_CLK_PLL_H
++#define __CLK_REALTEK_CLK_PLL_H
++
++#include "clk-regmap.h"
++
++struct clk_pll {
++	struct clk_regmap clkr;
++	u32 pll_type;
++#define CLK_PLL_TYPE_MNO         1
++#define CLK_PLL_TYPE_NF          2
++#define CLK_PLL_TYPE_NF_SSC      3
++#define CLK_PLL_TYPE_MNO_V2      4
++
++	int pll_ofs;
++	int ssc_ofs;
++
++	const struct freq_table *freq_tbl;
++	u32 freq_mask;
++	u32 freq_mask_set;
++	u32 freq_val;
++
++	u32 pow_loc;
++#define CLK_PLL_CONF_NO_POW             0
++#define CLK_PLL_CONF_POW_LOC_CTL2       1
++#define CLK_PLL_CONF_POW_LOC_CTL3       2
++
++	u32 pow_set_rs : 1;
++	u32 pow_set_pi_bps : 1;
++	u32 pow_set_analog : 1;
++	u32 rs_mask;
++	u32 rs_val;
++	u32 analog_mask;
++	u32 analog_val;
++
++	spinlock_t *lock;
++
++	u32 flags;
++};
++
++#define to_clk_pll(_hw) container_of(to_clk_regmap(_hw), struct clk_pll, clkr)
++#define __clk_pll_hw(_ptr)  __clk_regmap_hw(&(_ptr)->clkr)
++
++/* clk_pll flags */
++#define CLK_PLL_DIV_WORKAROUND          BIT(2)
++
++static inline u32 clk_pll_get_pow_offset(struct clk_pll *clkp)
++{
++	return (clkp->pow_loc == CLK_PLL_CONF_POW_LOC_CTL3) ? 0x8 : 0x4;
++}
++
++static inline u32 clk_pll_get_freq_mask(struct clk_pll *clkp)
++{
++	return clkp->freq_mask_set ?: clkp->freq_mask;
++}
++
++static inline bool clk_pll_has_pow(struct clk_pll *pll)
++{
++	if (pll->pow_loc != CLK_PLL_CONF_NO_POW)
++		return true;
++	return false;
++}
++
++static inline unsigned long clk_pll_lock(struct clk_pll *pll)
++{
++	unsigned long flags = 0;
++
++	if (pll->lock)
++		spin_lock_irqsave(pll->lock, flags);
++	return flags;
++}
++
++static inline void clk_pll_unlock(struct clk_pll *pll, unsigned long flags)
++{
++	if (pll->lock)
++		spin_unlock_irqrestore(pll->lock, flags);
++}
++
++struct clk_pll_div {
++	struct clk_pll clkp;
++	int div_ofs;
++	int div_shift;
++	int div_width;
++	const struct div_table *div_tbl;
++	spinlock_t *lock;
++};
++
++#define to_clk_pll_div(_hw) \
++	container_of(to_clk_pll(_hw), struct clk_pll_div, clkp)
++#define __clk_pll_div_hw(_ptr) __clk_pll_hw(&(_ptr)->clkp)
++
++/* clk_pll_div helper functions */
++static inline unsigned long clk_pll_div_lock(struct clk_pll_div *plld)
++{
++	unsigned long flags = 0;
++
++	if (plld->lock)
++		spin_lock_irqsave(plld->lock, flags);
++	return flags;
++}
++
++static inline void clk_pll_div_unlock(struct clk_pll_div *plld,
++	unsigned long flags)
++{
++	if (plld->lock)
++		spin_unlock_irqrestore(plld->lock, flags);
++}
++
++extern const struct clk_ops rtk_clk_pll_ops;
++extern const struct clk_ops clk_pll_ro_ops;
++extern const struct clk_ops clk_pll_div_ops;
++
++struct clk_pll2 {
++	struct clk_regmap clkr;
++	struct reg_sequence *seq_power_on;
++	u32 num_seq_power_on;
++	struct reg_sequence *seq_power_off;
++	u32 num_seq_power_off;
++	struct reg_sequence *seq_set_freq;
++	u32 num_seq_set_freq;
++	const struct freq_table *freq_tbl;
++	u32 freq_reg;
++	u32 freq_mask;
++	u32 freq_ready_valid;
++	u32 freq_ready_mask;
++	u32 freq_ready_reg;
++	u32 freq_ready_val;
++	u32 power_reg;
++	u32 power_mask;
++	u32 power_val_on;
++};
++
++#define to_clk_pll2(_hw) container_of(to_clk_regmap(_hw), struct clk_pll2, clkr)
++#define __clk_pll2_hw(_ptr)  __clk_regmap_hw(&(_ptr)->clkr)
++
++extern const struct clk_ops clk_pll2_ops;
++
++struct clk_pll_psaud {
++	struct clk_regmap clkr;
++	int id;
++#define CLK_PLL_PSAUD1A       (0x1)
++#define CLK_PLL_PSAUD2A       (0x2)
++	int reg;
++	spinlock_t *lock;
++};
++
++
++#define to_clk_pll_psaud(_hw) \
++	container_of(to_clk_regmap(_hw), struct clk_pll_psaud, clkr)
++#define __clk_pll_psaud_hw(_ptr)  __clk_regmap_hw(&(_ptr)->clkr)
++
++struct clk_pll_dif {
++	struct clk_regmap clkr;
++	int pll_ofs;
++	int ssc_ofs;
++	u32 status;
++	spinlock_t *lock;
++	u32 adtv_conf[8];
++	int freq;
++};
++#define to_clk_pll_dif(_hw) \
++	container_of(to_clk_regmap(_hw), struct clk_pll_dif, clkr)
++#define __clk_pll_dif_hw(_ptr)  __clk_regmap_hw(&(_ptr)->clkr)
++
++struct clk_pll_mmc {
++	struct clk_regmap clkr;
++	int pll_ofs;
++	int ssc_dig_ofs;
++
++	struct clk_hw phase0_hw;
++	struct clk_hw phase1_hw;
++
++	u32 set_rate_val_53_97_set_ipc: 1;
++};
++
++#define to_clk_pll_mmc(_hw) \
++	container_of(to_clk_regmap(_hw), struct clk_pll_mmc, clkr)
++#define __clk_pll_mmc_hw(_ptr)  __clk_regmap_hw(&(_ptr)->clkr)
++
++extern const struct clk_ops clk_pll_psaud_ops;
++extern const struct clk_ops clk_pll_dif_ops;
++extern const struct clk_ops clk_pll_dif_v2_ops;
++extern const struct clk_ops clk_pll_mmc_ops;
++extern const struct clk_ops clk_pll_mmc_v2_ops;
++extern const struct clk_ops clk_pll_mmc_phase_ops;
++extern const struct clk_ops clk_pll_sd_ops;
++extern const struct clk_ops clk_pll_sd_v2_ops;
++extern const struct clk_ops clk_pll_sd_phase_ops;
++
++#endif /* __CLK_REALTEK_CLK_PLL_H */
+diff --git a/drivers/clk/realtek/clk-pll2.c b/drivers/clk/realtek/clk-pll2.c
+new file mode 100644
+index 0000000..0a56edd
+--- /dev/null
++++ b/drivers/clk/realtek/clk-pll2.c
+@@ -0,0 +1,150 @@
++// SPDX-License-Identifier: GPL-2.0-only
++/*
++ * Copyright (C) 2024 Realtek Semiconductor Corporation
++ * Author: Cheng-Yu Lee <cylee12@realtek.com>
++ */
++
++#include <linux/io.h>
++#include <linux/clk.h>
++#include <linux/delay.h>
++#include "common.h"
++#include "clk-pll.h"
++
++static int wait_freq_ready(struct clk_pll2 *clkp)
++{
++	u32 pollval;
++
++	if (!clkp->freq_ready_valid)
++		return 0;
++
++	return regmap_read_poll_timeout(clkp->clkr.regmap, clkp->freq_ready_reg, pollval,
++	       (pollval & clkp->freq_ready_mask) == clkp->freq_ready_val, 0, 2000);
++}
++
++static int is_power_on(struct clk_pll2 *clkp)
++{
++	u32 val;
++
++	if (!clkp->power_reg)
++		return 1;
++
++	regmap_read(clkp->clkr.regmap, clkp->power_reg, &val);
++	return (val & clkp->power_mask) == clkp->power_val_on;
++}
++
++static u32 get_freq_val_raw(struct clk_pll2 *clkp)
++{
++	u32 val;
++
++	regmap_read(clkp->clkr.regmap, clkp->freq_reg, &val);
++	return val;
++}
++
++static u32 get_freq_val(struct clk_pll2 *clkp)
++{
++	return get_freq_val_raw(clkp) & clkp->freq_mask;
++}
++
++static void update_reqseq_reg_val(struct reg_sequence *seq, u32 num_seq, u32 reg, u32 val)
++{
++	u32 i;
++
++	for (i = 0; i < num_seq; i++) {
++		if (seq[i].reg == reg)
++			seq[i].def = val;
++	}
++}
++
++static int clk_pll2_enable(struct clk_hw *hw)
++{
++	struct clk_pll2 *clkp = to_clk_pll2(hw);
++	u32 freq_val = get_freq_val_raw(clkp);
++
++	if (!clkp->seq_power_on)
++		return 0;
++
++	if (is_power_on(clkp))
++		return 0;
++
++	update_reqseq_reg_val(clkp->seq_power_on, clkp->num_seq_power_on, clkp->freq_reg, freq_val);
++	regmap_multi_reg_write(clkp->clkr.regmap, clkp->seq_power_on, clkp->num_seq_power_on);
++	return wait_freq_ready(clkp);
++}
++
++static void clk_pll2_disable(struct clk_hw *hw)
++{
++	struct clk_pll2 *clkp = to_clk_pll2(hw);
++
++	if (!clkp->seq_power_off)
++		return;
++
++	regmap_multi_reg_write(clkp->clkr.regmap, clkp->seq_power_off, clkp->num_seq_power_off);
++}
++
++static void clk_pll2_disable_unused(struct clk_hw *hw)
++{
++	pr_info("%pC: %s\n", hw->clk, __func__);
++	clk_pll2_disable(hw);
++}
++
++static int clk_pll2_is_enabled(struct clk_hw *hw)
++{
++	struct clk_pll2 *clkp = to_clk_pll2(hw);
++
++	return is_power_on(clkp);
++}
++
++static long clk_pll2_round_rate(struct clk_hw *hw, unsigned long rate, unsigned long *parent_rate)
++{
++	struct clk_pll2 *clkp = to_clk_pll2(hw);
++	const struct freq_table *ftblv = NULL;
++
++	ftblv = ftbl_find_by_rate(clkp->freq_tbl, rate);
++	return ftblv ? ftblv->rate : 0;
++}
++
++static unsigned long clk_pll2_recalc_rate(struct clk_hw *hw, unsigned long parent_rate)
++{
++	struct clk_pll2 *clkp = to_clk_pll2(hw);
++	const struct freq_table *fv;
++	u32 freq_val = get_freq_val(clkp);
++
++	fv = ftbl_find_by_val_with_mask(clkp->freq_tbl, clkp->freq_mask, freq_val);
++	return fv ? fv->rate : 0;
++}
++
++static int clk_pll2_set_rate(struct clk_hw *hw, unsigned long rate, unsigned long parent_rate)
++{
++	struct clk_pll2 *clkp = to_clk_pll2(hw);
++	const struct freq_table *fv;
++	int ret = 0;
++	u32 freq_val = get_freq_val_raw(clkp);
++
++	fv = ftbl_find_by_rate(clkp->freq_tbl, rate);
++	if (!fv || fv->rate != rate)
++		return -EINVAL;
++
++	freq_val = (freq_val & ~clkp->freq_mask) | (fv->val & clkp->freq_mask);
++	pr_debug("%pC: %s: target_rate=%ld, tbl=(%ld, 0x%08x), reg_val=%08x\n", hw->clk, __func__,
++		 rate, fv->rate, fv->val, freq_val);
++
++	update_reqseq_reg_val(clkp->seq_set_freq, clkp->num_seq_set_freq, clkp->freq_reg, freq_val);
++	regmap_multi_reg_write(clkp->clkr.regmap, clkp->seq_set_freq, clkp->num_seq_set_freq);
++
++	if (is_power_on(clkp))
++		ret =  wait_freq_ready(clkp);
++	if (ret)
++		pr_warn("%pC %s: failed to set freq: %d\n", hw->clk, __func__, ret);
++	return 0;
++}
++
++const struct clk_ops clk_pll2_ops = {
++	.round_rate       = clk_pll2_round_rate,
++	.recalc_rate      = clk_pll2_recalc_rate,
++	.set_rate         = clk_pll2_set_rate,
++	.enable           = clk_pll2_enable,
++	.disable          = clk_pll2_disable,
++	.disable_unused   = clk_pll2_disable_unused,
++	.is_enabled       = clk_pll2_is_enabled,
++};
++EXPORT_SYMBOL_GPL(clk_pll2_ops);
+diff --git a/drivers/clk/realtek/clk-regmap-clkdet.c b/drivers/clk/realtek/clk-regmap-clkdet.c
+new file mode 100644
+index 0000000..5006a3d
+--- /dev/null
++++ b/drivers/clk/realtek/clk-regmap-clkdet.c
+@@ -0,0 +1,97 @@
++// SPDX-License-Identifier: GPL-2.0-only
++
++#include <linux/clk-provider.h>
++#include <linux/clk.h>
++#include <linux/delay.h>
++#include <linux/iopoll.h>
++#include <linux/module.h>
++#include <linux/mutex.h>
++#include <linux/platform_device.h>
++#include <linux/regmap.h>
++#include <linux/slab.h>
++#include "clk-regmap-clkdet.h"
++
++struct clk_regmap_clkdet_desc {
++	u32 ctrl_rstn_bit;
++	u32 ctrl_cnten_bit;
++	u32 stat_ofs;
++	u32 stat_done_bit;
++	u32 cnt_mask;
++	u32 cnt_shift;
++	u32 no_polling_done;
++};
++
++static const struct clk_regmap_clkdet_desc clk_det_descs[3] = {
++	[CLK_DET_TYPE_GENERIC] = {
++		.ctrl_rstn_bit = 0,
++		.ctrl_cnten_bit = 1,
++		.stat_ofs = 0x0,
++		.stat_done_bit = 30,
++		.cnt_mask = GENMASK(29, 13),
++		.cnt_shift = 13,
++		.no_polling_done = 0,
++	},
++	[CLK_DET_TYPE_SC_WRAP] = {
++		.ctrl_rstn_bit = 17,
++		.ctrl_cnten_bit = 16,
++		.stat_ofs = 0x8,
++		.stat_done_bit = 0,
++		.cnt_mask = GENMASK(17, 1),
++		.cnt_shift = 1,
++	},
++	[CLK_DET_TYPE_HDMI_TOP] = {
++		.ctrl_rstn_bit = 0,
++		.ctrl_cnten_bit = 1,
++		.stat_ofs = 0x0,
++		.cnt_mask = GENMASK(29, 13),
++		.cnt_shift = 13,
++		.no_polling_done = 1,
++	}
++};
++
++static DEFINE_MUTEX(clk_regmap_clkdet_lock);
++
++static unsigned long clk_regmap_clkdet_get_freq(struct clk_regmap_clkdet *clkd)
++{
++	const struct clk_regmap_clkdet_desc *desc = &clk_det_descs[clkd->type];
++	struct clk_regmap *clkr = &clkd->clkr;
++	u32 ctrl_mask;
++	u32 val;
++	unsigned long freq = 0;
++	int ret = 0;
++
++	mutex_lock(&clk_regmap_clkdet_lock);
++
++	ctrl_mask = BIT(desc->ctrl_rstn_bit) | BIT(desc->ctrl_cnten_bit);
++	clk_regmap_update_bits(clkr, clkd->ofs, ctrl_mask, 0);
++	clk_regmap_update_bits(clkr, clkd->ofs, ctrl_mask, BIT(desc->ctrl_rstn_bit));
++	clk_regmap_update_bits(clkr, clkd->ofs, ctrl_mask, ctrl_mask);
++
++	if (desc->no_polling_done)
++		msleep(10);
++	else
++		ret = regmap_read_poll_timeout(clkr->regmap, clkd->ofs + desc->stat_ofs, val,
++					       val & BIT(desc->stat_done_bit), 0, 100);
++	if (!ret) {
++		val = clk_regmap_read(clkr, clkd->ofs + desc->stat_ofs);
++		freq = ((val & desc->cnt_mask) >> desc->cnt_shift) * 100000;
++	}
++
++	clk_regmap_update_bits(clkr, clkd->ofs, ctrl_mask, 0);
++
++	mutex_unlock(&clk_regmap_clkdet_lock);
++
++	return freq;
++}
++
++static unsigned long clk_regmap_clkdet_recalc_rate(struct clk_hw *hw, unsigned long parent_rate)
++{
++	struct clk_regmap_clkdet *clkd = to_clk_regmap_clkdet(hw);
++
++	return clk_regmap_clkdet_get_freq(clkd);
++}
++
++const struct clk_ops clk_regmap_clkdet_ops = {
++	.recalc_rate = clk_regmap_clkdet_recalc_rate,
++};
++EXPORT_SYMBOL_GPL(clk_regmap_clkdet_ops);
+diff --git a/drivers/clk/realtek/clk-regmap-clkdet.h b/drivers/clk/realtek/clk-regmap-clkdet.h
+new file mode 100644
+index 0000000..3bd761b
+--- /dev/null
++++ b/drivers/clk/realtek/clk-regmap-clkdet.h
+@@ -0,0 +1,25 @@
++/* SPDX-License-Identifier: GPL-2.0-only */
++/*
++ *  Copyright (C) 2021 Realtek Semiconductor Corporation
++ *  Author: Cheng-Yu Lee <cylee12@realtek.com>
++ */
++
++#ifndef __CLK_REALTEK_CLK_REGMAP_CLKDET_H
++#define __CLK_REALTEK_CLK_REGMAP_CLKDET_H
++
++#include <linux/clk-provider.h>
++#include <soc/realtek/rtk_clk_det.h> /* for CLK_DET_TYPE_* */
++#include "clk-regmap.h"
++
++struct clk_regmap_clkdet {
++	struct clk_regmap clkr;
++	int ofs;
++	int type;
++};
++
++#define to_clk_regmap_clkdet(_hw) container_of(_hw, struct clk_regmap_clkdet, clkr.hw)
++#define __clk_regmap_clkdet_hw(_ptr)  ((_ptr)->clkr.hw)
++
++extern const struct clk_ops clk_regmap_clkdet_ops;
++
++#endif
+diff --git a/drivers/clk/realtek/clk-regmap-gate.c b/drivers/clk/realtek/clk-regmap-gate.c
+new file mode 100644
+index 0000000..ef91090
+--- /dev/null
++++ b/drivers/clk/realtek/clk-regmap-gate.c
+@@ -0,0 +1,77 @@
++// SPDX-License-Identifier: GPL-2.0-only
++/*
++ * Copyright (C) 2017 Realtek Semiconductor Corporation
++ * Author: Cheng-Yu Lee <cylee12@realtek.com>
++ */
++
++#include <linux/slab.h>
++#include <linux/clk-provider.h>
++#include "clk-regmap-gate.h"
++
++static int clk_regmap_gate_enable(struct clk_hw *hw)
++{
++	struct clk_regmap_gate *clkg = to_clk_regmap_gate(hw);
++	unsigned int mask;
++	unsigned int val;
++
++	pr_debug("%pC: clk enable\n", hw->clk);
++
++	mask = BIT(clkg->bit_idx);
++	val  = BIT(clkg->bit_idx);
++
++	if (clkg->write_en) {
++		mask |= BIT(clkg->bit_idx + 1);
++		val  |= BIT(clkg->bit_idx + 1);
++	}
++
++	clk_regmap_update_bits(&clkg->clkr, clkg->gate_ofs, mask, val);
++
++	return 0;
++}
++
++static void clk_regmap_gate_disable(struct clk_hw *hw)
++{
++	struct clk_regmap_gate *clkg = to_clk_regmap_gate(hw);
++	unsigned int mask;
++	unsigned int val;
++
++	pr_debug("%pC: clk disable\n", hw->clk);
++
++	mask = BIT(clkg->bit_idx);
++	val  = 0;
++
++	if (clkg->write_en) {
++		mask |= BIT(clkg->bit_idx + 1);
++		val  |= BIT(clkg->bit_idx + 1);
++	}
++
++	clk_regmap_update_bits(&clkg->clkr, clkg->gate_ofs, mask, val);
++}
++
++static void clk_regmap_gate_disable_unused(struct clk_hw *hw)
++{
++	pr_info("%pC: %s\n", hw->clk, __func__);
++	clk_regmap_gate_disable(hw);
++}
++
++static int clk_regmap_gate_is_enabled(struct clk_hw *hw)
++{
++	struct clk_regmap_gate *clkg = to_clk_regmap_gate(hw);
++	int ret;
++
++	ret = clk_regmap_read(&clkg->clkr, clkg->gate_ofs) & BIT(clkg->bit_idx);
++	return !!ret;
++}
++
++const struct clk_ops rtk_clk_regmap_gate_ops = {
++	.enable = clk_regmap_gate_enable,
++	.disable = clk_regmap_gate_disable,
++	.disable_unused = clk_regmap_gate_disable_unused,
++	.is_enabled = clk_regmap_gate_is_enabled,
++};
++EXPORT_SYMBOL_GPL(rtk_clk_regmap_gate_ops);
++
++const struct clk_ops rtk_clk_regmap_gate_ro_ops = {
++	.is_enabled = clk_regmap_gate_is_enabled,
++};
++EXPORT_SYMBOL_GPL(rtk_clk_regmap_gate_ro_ops);
+diff --git a/drivers/clk/realtek/clk-regmap-gate.h b/drivers/clk/realtek/clk-regmap-gate.h
+new file mode 100644
+index 0000000..202dcd6
+--- /dev/null
++++ b/drivers/clk/realtek/clk-regmap-gate.h
+@@ -0,0 +1,54 @@
++/* SPDX-License-Identifier: GPL-2.0-only */
++/*
++ * Copyright (C) 2017 Realtek Semiconductor Corporation
++ * Author: Cheng-Yu Lee <cylee12@realtek.com>
++ */
++
++#ifndef __CLK_REALTEK_CLK_REGMAP_GATE_H
++#define __CLK_REALTEK_CLK_REGMAP_GATE_H
++
++#include "clk-regmap.h"
++
++struct clk_regmap_gate {
++	struct clk_regmap clkr;
++	int gate_ofs;
++	u8 bit_idx;
++	u32 write_en:1;
++};
++
++#define to_clk_regmap_gate(_hw) \
++	container_of(to_clk_regmap(_hw), struct clk_regmap_gate, clkr)
++#define __clk_regmap_gate_hw(_p) __clk_regmap_hw(&(_p)->clkr)
++
++extern const struct clk_ops rtk_clk_regmap_gate_ops;
++extern const struct clk_ops rtk_clk_regmap_gate_ro_ops;
++
++#define __CLK_REGMAP_GATE(_name, _parent, _ops, _flags, _ofs, _bit_idx, _write_en) \
++struct clk_regmap_gate _name = { \
++        .clkr.hw.init = CLK_HW_INIT(#_name, _parent, _ops, _flags), \
++        .gate_ofs = _ofs, \
++        .bit_idx = _bit_idx, \
++        .write_en = _write_en, \
++}
++
++#define CLK_REGMAP_GATE(_name, _parent, _flags, _ofs, _bit_idx, _write_en) \
++	__CLK_REGMAP_GATE(_name, _parent, &rtk_clk_regmap_gate_ops, _flags, _ofs, _bit_idx, _write_en)
++
++#define CLK_REGMAP_GATE_RO(_name, _parent, _flags, _ofs, _bit_idx, _write_en) \
++	__CLK_REGMAP_GATE(_name, _parent, &rtk_clk_regmap_gate_ro_ops, _flags,_ofs, _bit_idx, _write_en)
++
++#define __CLK_REGMAP_GATE_NO_PARENT(_name, _ops, _flags, _ofs, _bit_idx, _write_en) \
++struct clk_regmap_gate _name = { \
++        .clkr.hw.init = CLK_HW_INIT_NO_PARENT(#_name, _ops, _flags), \
++        .gate_ofs = _ofs,\
++        .bit_idx = _bit_idx, \
++        .write_en = _write_en, \
++}
++
++#define CLK_REGMAP_GATE_NO_PARENT(_name, _flags, _ofs, _bit_idx, _write_en) \
++	__CLK_REGMAP_GATE_NO_PARENT(_name, &rtk_clk_regmap_gate_ops, _flags,  _ofs, _bit_idx, _write_en)
++
++#define CLK_REGMAP_GATE_NO_PARENT_RO(_name, _flags, _ofs, _bit_idx, _write_en) \
++	__CLK_REGMAP_GATE_NO_PARENT(_name, &rtk_clk_regmap_gate_ro_ops, _flags,_ofs, _bit_idx, _write_en)
++
++#endif
+diff --git a/drivers/clk/realtek/clk-regmap-mux.c b/drivers/clk/realtek/clk-regmap-mux.c
+new file mode 100644
+index 0000000..559c5e0
+--- /dev/null
++++ b/drivers/clk/realtek/clk-regmap-mux.c
+@@ -0,0 +1,54 @@
++// SPDX-License-Identifier: GPL-2.0-only
++/*
++ * Copyright (C) 2017 Realtek Semiconductor Corporation
++ * Author: Cheng-Yu Lee <cylee12@realtek.com>
++ */
++
++#include <linux/clk.h>
++#include <linux/clk-provider.h>
++#include <linux/module.h>
++#include <linux/slab.h>
++#include <linux/io.h>
++#include <linux/err.h>
++#include <linux/module.h>
++#include "clk-regmap-mux.h"
++
++static u8 clk_regmap_mux_get_parent(struct clk_hw *hw)
++{
++	struct clk_regmap_mux *clkm = to_clk_regmap_mux(hw);
++	int num_parents = clk_hw_get_num_parents(hw);
++	u32 val;
++
++	val = clk_regmap_read(&clkm->clkr, clkm->mux_ofs) >> clkm->shift;
++
++	val &= clkm->mask;
++	if (val >= num_parents)
++		return -EINVAL;
++
++	return val;
++}
++
++static int clk_regmap_mux_set_parent(struct clk_hw *hw, u8 index)
++{
++	struct clk_regmap_mux *clkm = to_clk_regmap_mux(hw);
++
++	pr_debug("%pC: clk set parent, idx=%d\n", hw->clk, index);
++
++	clk_regmap_update_bits(&clkm->clkr, clkm->mux_ofs, clkm->mask << clkm->shift,
++		index << clkm->shift);
++
++	return 0;
++}
++
++const struct clk_ops rtk_clk_regmap_mux_ops = {
++	.get_parent = clk_regmap_mux_get_parent,
++	.set_parent = clk_regmap_mux_set_parent,
++	.determine_rate = __clk_mux_determine_rate,
++};
++EXPORT_SYMBOL_GPL(rtk_clk_regmap_mux_ops);
++
++const struct clk_ops rtk_clk_regmap_mux_ro_ops = {
++	.get_parent = clk_regmap_mux_get_parent,
++};
++EXPORT_SYMBOL_GPL(rtk_clk_regmap_mux_ro_ops);
++
+diff --git a/drivers/clk/realtek/clk-regmap-mux.h b/drivers/clk/realtek/clk-regmap-mux.h
+new file mode 100644
+index 0000000..0f40620
+--- /dev/null
++++ b/drivers/clk/realtek/clk-regmap-mux.h
+@@ -0,0 +1,36 @@
++/* SPDX-License-Identifier: GPL-2.0-only */
++/*
++ * Copyright (C) 2017 Realtek Semiconductor Corporation
++ * Author: Cheng-Yu Lee <cylee12@realtek.com>
++ */
++
++#ifndef __CLK_REALTEK_CLK_REGMAP_MUX_H
++#define __CLK_REALTEK_CLK_REGMAP_MUX_H
++
++#include "clk-regmap.h"
++
++struct clk_regmap_mux {
++	struct clk_regmap clkr;
++	int mux_ofs;
++	unsigned int mask;
++	unsigned int shift;
++};
++
++#define to_clk_regmap_mux(_hw) \
++	container_of(to_clk_regmap(_hw), struct clk_regmap_mux, clkr)
++#define __clk_regmap_mux_hw(_p) __clk_regmap_hw(&(_p)->clkr)
++
++extern const struct clk_ops rtk_clk_regmap_mux_ops;
++
++#define __CLK_REGMAP_MUX(_name, _parents, _ops, _flags, _ofs, _sft, _mask) \
++struct clk_regmap_mux _name = { \
++	.clkr.hw.init = CLK_HW_INIT_PARENTS(#_name, _parents, _ops, _flags), \
++	.mux_ofs = _ofs, \
++	.shift = _sft, \
++	.mask = _mask, \
++}
++
++#define CLK_REGMAP_MUX(_name, _parents, _flags, _ofs, _sft, _mask) \
++	__CLK_REGMAP_MUX(_name, _parents, &rtk_clk_regmap_mux_ops, _flags, _ofs, _sft, _mask)
++
++#endif
+diff --git a/drivers/clk/realtek/clk-regmap.h b/drivers/clk/realtek/clk-regmap.h
+new file mode 100644
+index 0000000..97af7bc
+--- /dev/null
++++ b/drivers/clk/realtek/clk-regmap.h
+@@ -0,0 +1,20 @@
++#ifndef __CLK_REALTEK_CLK_REGMAP_H
++#define __CLK_REALTEK_CLK_REGMAP_H
++
++#include <linux/clk-provider.h>
++#include <linux/hwspinlock.h>
++#include <linux/regmap.h>
++
++struct clk_regmap {
++	struct clk_hw hw;
++	struct regmap *regmap;
++};
++
++#define to_clk_regmap(_hw) container_of(_hw, struct clk_regmap, hw)
++#define __clk_regmap_hw(_p) ((_p)->hw)
++
++void clk_regmap_write(struct clk_regmap *clkr, u32 ofs, u32 val);
++u32 clk_regmap_read(struct clk_regmap *clkr, u32 ofs);
++void clk_regmap_update_bits(struct clk_regmap *clkr, u32 ofs, u32 mask, u32 val);
++
++#endif
+diff --git a/drivers/clk/realtek/clk-rtd1319d-cc.c b/drivers/clk/realtek/clk-rtd1319d-cc.c
+new file mode 100644
+index 0000000..72982ef
+--- /dev/null
++++ b/drivers/clk/realtek/clk-rtd1319d-cc.c
+@@ -0,0 +1,1094 @@
++// SPDX-License-Identifier: GPL-2.0-only
++/*
++ * Copyright (C) 2022 Realtek Semiconductor Corporation
++ * Author: Cheng-Yu Lee <cylee12@realtek.com>
++ */
++
++#include <linux/clk-provider.h>
++#include <linux/clk.h>
++#include <linux/module.h>
++#include <linux/of_device.h>
++#include <linux/platform_device.h>
++#include <dt-bindings/clock/rtd1319d-clk.h>
++#include <dt-bindings/reset/rtd1319d-reset.h>
++#include "common.h"
++
++#define FREQ_NF_MASK          (0x7FFFF)
++#define FREQ_NF(_r, _nf)   { .rate = _r, .val = (_nf), }
++
++static const struct freq_table bus_tbl[] = {
++	FREQ_NF(499500000, 0x11000),
++	FREQ_TABLE_END
++};
++
++static const struct freq_table dcsb_tbl[] = {
++	FREQ_NF(472500000, 0x10000),
++	FREQ_TABLE_END
++};
++
++static const struct freq_table gpu_tbl[] = {
++	FREQ_NF(300000000, 0x099c7),
++	FREQ_NF(400000000, 0x0d509),
++	FREQ_NF(500000000, 0x1104b),
++	FREQ_NF(600000000, 0x14b8e),
++	FREQ_NF(634500000, 0x16000),
++	FREQ_NF(661500000, 0x17000),
++	FREQ_NF(769500000, 0x1b000),
++	FREQ_TABLE_END
++};
++
++static const struct freq_table ve_tbl[] = {
++	FREQ_NF(526500000, 0x12000),
++	FREQ_NF(553500000, 0x13000),
++	FREQ_NF(661500000, 0x17000),
++	FREQ_NF(756000000, 0x1a800),
++	FREQ_TABLE_END
++};
++
++static const struct freq_table hifi_tbl[] = {
++	FREQ_NF(486000000, 0x10800),
++	FREQ_NF(904500000, 0x20000),
++	FREQ_TABLE_END
++};
++
++static struct clk_pll pll_bus = {
++	.ssc_ofs   = 0x520,
++	.pll_ofs   = CLK_OFS_INVALID,
++	.pll_type  = CLK_PLL_TYPE_NF_SSC,
++	.freq_tbl  = bus_tbl,
++	.freq_mask = FREQ_NF_MASK,
++	.clkr.hw.init = CLK_HW_INIT("pll_bus", "osc27m", &clk_pll_ro_ops, CLK_GET_RATE_NOCACHE),
++};
++
++static struct clk_pll pll_dcsb = {
++	.ssc_ofs   = 0x540,
++	.pll_ofs   = CLK_OFS_INVALID,
++	.pll_type  = CLK_PLL_TYPE_NF_SSC,
++	.freq_tbl  = dcsb_tbl,
++	.freq_mask = FREQ_NF_MASK,
++	.clkr.hw.init = CLK_HW_INIT("pll_dcsb", "osc27m", &clk_pll_ro_ops, CLK_GET_RATE_NOCACHE),
++};
++
++static CLK_FIXED_FACTOR(clk_sys, "clk_sys", "pll_bus", 2, 1, 0);
++static CLK_FIXED_FACTOR(clk_sysh, "clk_sysh", "pll_dcsb", 1, 1, 0);
++
++static const struct freq_table ddsx_tbl[] = {
++	FREQ_NF(432000000, 0x0e800),
++	FREQ_TABLE_END
++};
++
++static struct clk_pll pll_ddsa = {
++	.ssc_ofs   = 0x560,
++	.pll_ofs   = 0x120,
++	.pow_loc   = CLK_PLL_CONF_POW_LOC_CTL3,
++	.pll_type  = CLK_PLL_TYPE_NF_SSC,
++	.freq_tbl  = ddsx_tbl,
++	.freq_mask = FREQ_NF_MASK,
++	.clkr.hw.init = CLK_HW_INIT("pll_ddsa", "osc27m", &rtk_clk_pll_ops,
++		CLK_IS_CRITICAL | CLK_GET_RATE_NOCACHE),
++};
++
++static struct clk_pll pll_gpu = {
++	.ssc_ofs   = 0x5a0,
++	.pll_ofs   = 0x1C0,
++	.pow_loc   = CLK_PLL_CONF_POW_LOC_CTL2,
++	.pll_type  = CLK_PLL_TYPE_NF_SSC,
++	.freq_tbl  = gpu_tbl,
++	.freq_mask = FREQ_NF_MASK,
++	.clkr.hw.init = CLK_HW_INIT("pll_gpu", "osc27m", &rtk_clk_pll_ops, CLK_GET_RATE_NOCACHE),
++	.pow_set_rs = 1,
++	.rs_mask = 0x0003c000,
++	.rs_val = 0x00014000,
++	.pow_set_pi_bps = 1,
++};
++
++static struct clk_pll pll_ve1 = {
++	.pll_ofs   = 0x114,
++	.ssc_ofs   = 0x580,
++	.pow_loc   = CLK_PLL_CONF_POW_LOC_CTL2,
++	.pll_type  = CLK_PLL_TYPE_NF_SSC,
++	.freq_tbl  = ve_tbl,
++	.freq_mask = FREQ_NF_MASK,
++	.clkr.hw.init = CLK_HW_INIT("pll_ve1", "osc27m", &rtk_clk_pll_ops, CLK_GET_RATE_NOCACHE),
++	.pow_set_rs = 1,
++	.rs_mask = 0x0003c000,
++	.rs_val = 0x00014000,
++	.pow_set_pi_bps = 1,
++};
++
++static struct clk_pll pll_ve2 = {
++	.ssc_ofs   = 0x5e0,
++	.pll_ofs   = 0x1d0,
++	.pow_loc   = CLK_PLL_CONF_POW_LOC_CTL2,
++	.pll_type  = CLK_PLL_TYPE_NF_SSC,
++	.freq_tbl  = ve_tbl,
++	.freq_mask = FREQ_NF_MASK,
++	.clkr.hw.init = CLK_HW_INIT("pll_ve2", "osc27m", &rtk_clk_pll_ops, CLK_GET_RATE_NOCACHE | CLK_IGNORE_UNUSED),
++	.pow_set_rs = 1,
++	.rs_mask = 0x0003c000,
++	.rs_val = 0x00014000,
++	.pow_set_pi_bps = 1,
++};
++
++static struct clk_pll_dif pll_dif = {
++	.ssc_ofs   = 0x634,
++	.pll_ofs   = 0x624,
++	.clkr.hw.init = CLK_HW_INIT("pll_dif", "osc27m", &clk_pll_dif_v2_ops, CLK_GET_RATE_NOCACHE),
++};
++
++static struct clk_pll_psaud pll_psaud1a = {
++	.reg = 0x130,
++	.id  = CLK_PLL_PSAUD1A,
++	.clkr.hw.init = CLK_HW_INIT("pll_psaud1a", "osc27m", &clk_pll_psaud_ops,
++		CLK_IGNORE_UNUSED | CLK_SET_RATE_UNGATE),
++};
++
++static struct clk_pll_psaud pll_psaud2a = {
++	.reg = 0x130,
++	.id  = CLK_PLL_PSAUD2A,
++	.clkr.hw.init = CLK_HW_INIT("pll_psaud2a", "osc27m", &clk_pll_psaud_ops,
++		CLK_IGNORE_UNUSED | CLK_SET_RATE_UNGATE),
++};
++
++static struct clk_pll pll_hifi = {
++	.ssc_ofs   = 0x6e0,
++	.pll_ofs   = 0x1d8,
++	.pll_type  = CLK_PLL_TYPE_NF_SSC,
++	.pow_loc   = CLK_PLL_CONF_POW_LOC_CTL2,
++	.freq_tbl  = hifi_tbl,
++	.freq_mask = FREQ_NF_MASK,
++	.clkr.hw.init = CLK_HW_INIT("pll_hifi", "osc27m", &rtk_clk_pll_ops, CLK_GET_RATE_NOCACHE),
++	.pow_set_rs = 1,
++	.rs_mask = 0x0003c000,
++	.rs_val = 0x00014000,
++	.pow_set_pi_bps = 1,
++};
++
++static const char * const clk_sc_parents[] = { "osc27m", "clk216m" };
++
++static struct clk_regmap_mux clk_sc0 = {
++	.mux_ofs = 0x038,
++	.shift = 28,
++	.mask = 0x1,
++	.clkr.hw.init = CLK_HW_INIT_PARENTS("clk_sc0",  clk_sc_parents, &rtk_clk_regmap_mux_ops, 0),
++};
++
++static struct clk_regmap_mux clk_sc1 = {
++	.mux_ofs = 0x038,
++	.shift = 29,
++	.mask = 0x1,
++	.clkr.hw.init = CLK_HW_INIT_PARENTS("clk_sc1",  clk_sc_parents, &rtk_clk_regmap_mux_ops, 0),
++};
++
++static struct clk_regmap_clkdet clk_det_pll_bus = {
++	.clkr.hw.init = CLK_HW_INIT_NO_PARENT("ref_pll_bus", &clk_regmap_clkdet_ops, CLK_GET_RATE_NOCACHE),
++	.type = CLK_DET_TYPE_CRT,
++	.ofs  = 0x424,
++};
++
++static struct clk_regmap_clkdet clk_det_pll_dcsb = {
++	.clkr.hw.init = CLK_HW_INIT_NO_PARENT("ref_pll_dcsb", &clk_regmap_clkdet_ops, CLK_GET_RATE_NOCACHE),
++	.type = CLK_DET_TYPE_CRT,
++	.ofs  = 0x428,
++};
++
++static struct clk_regmap_clkdet clk_det_pll_acpu = {
++	.clkr.hw.init = CLK_HW_INIT_NO_PARENT("ref_pll_acpu", &clk_regmap_clkdet_ops, CLK_GET_RATE_NOCACHE),
++	.type = CLK_DET_TYPE_CRT,
++	.ofs  = 0x42c,
++};
++
++static struct clk_regmap_clkdet clk_det_pll_ddsa = {
++	.clkr.hw.init = CLK_HW_INIT_NO_PARENT("ref_pll_ddsa", &clk_regmap_clkdet_ops, CLK_GET_RATE_NOCACHE),
++	.type = CLK_DET_TYPE_CRT,
++	.ofs  = 0x430,
++};
++
++static struct clk_regmap_clkdet clk_det_pll_gpu = {
++	.clkr.hw.init = CLK_HW_INIT_NO_PARENT("ref_pll_gpu", &clk_regmap_clkdet_ops, CLK_GET_RATE_NOCACHE),
++	.type = CLK_DET_TYPE_CRT,
++	.ofs  = 0x438,
++};
++
++static struct clk_regmap_clkdet clk_det_pll_ve1 = {
++	.clkr.hw.init = CLK_HW_INIT_NO_PARENT("ref_pll_ve1", &clk_regmap_clkdet_ops, CLK_GET_RATE_NOCACHE),
++	.type = CLK_DET_TYPE_CRT,
++	.ofs  = 0x43c,
++};
++
++static struct clk_regmap_clkdet clk_det_pll_ve2 = {
++	.clkr.hw.init = CLK_HW_INIT_NO_PARENT("ref_pll_ve2", &clk_regmap_clkdet_ops, CLK_GET_RATE_NOCACHE),
++	.type = CLK_DET_TYPE_CRT,
++	.ofs  = 0x440,
++};
++
++static struct clk_regmap_clkdet clk_det_pll_hifi = {
++	.clkr.hw.init = CLK_HW_INIT_NO_PARENT("ref_pll_hifi", &clk_regmap_clkdet_ops, CLK_GET_RATE_NOCACHE),
++	.type = CLK_DET_TYPE_CRT,
++	.ofs  = 0x448,
++};
++
++static struct clk_fixed_factor pll_emmc_ref = {
++	.div = 6,
++	.mult = 1,
++	.hw.init = CLK_HW_INIT("pll_emmc_ref", "osc27m", &clk_fixed_factor_ops, 0),
++};
++
++static struct clk_pll_mmc pll_emmc = {
++	.pll_ofs = 0x1f0,
++	.clkr.hw.init = CLK_HW_INIT("pll_emmc", "pll_emmc_ref", &clk_pll_mmc_ops, 0),
++	.phase0_hw.init = CLK_HW_INIT("pll_emmc_vp0", "pll_emmc", &clk_pll_mmc_phase_ops, 0),
++	.phase1_hw.init = CLK_HW_INIT("pll_emmc_vp1", "pll_emmc", &clk_pll_mmc_phase_ops, 0),
++};
++
++static const struct freq_table rtd1315e_bus_tbl[] = {
++	FREQ_NF(337500000, 0x0a800),
++	FREQ_NF(459000000, 0x0f000),
++	FREQ_TABLE_END
++};
++
++static const struct freq_table rtd1315e_ddsa_tbl[] = {
++	FREQ_NF(432000000, 0x0e000),
++	FREQ_TABLE_END
++};
++
++static const struct freq_table rtd1315e_gpu_tbl[] = {
++	FREQ_NF(300000000, 0x091c7),
++	FREQ_NF(400000000, 0x0cd09),
++	FREQ_NF(500000000, 0x1084b),
++	FREQ_NF(580500000, 0x13800),
++	FREQ_NF(610000000, 0x1497b),
++	FREQ_NF(634500000, 0x15800),
++	FREQ_NF(661500000, 0x16800),
++	FREQ_TABLE_END
++};
++
++static const struct freq_table rtd1315e_ve_tbl[] = {
++	FREQ_NF(351000000, 0x0b000),
++	FREQ_NF(459000000, 0x0f000),
++	FREQ_NF(526500000, 0x11800),
++	FREQ_NF(553500000, 0x12800),
++	FREQ_NF(661500000, 0x16800),
++	FREQ_NF(756000000, 0x1a000),
++	FREQ_TABLE_END
++};
++
++static const struct freq_table rtd1315e_hifi_tbl[] = {
++	FREQ_NF(904500000, 0x1f800),
++	FREQ_TABLE_END
++};
++
++static struct clk_pll rtd1315e_pll_bus = {
++	.ssc_ofs   = 0x520,
++	.pll_ofs   = CLK_OFS_INVALID,
++	.pll_type  = CLK_PLL_TYPE_NF_SSC,
++	.freq_tbl  = rtd1315e_bus_tbl,
++	.freq_mask = FREQ_NF_MASK,
++	.clkr.hw.init = CLK_HW_INIT("pll_bus", "osc27m", &clk_pll_ro_ops, CLK_GET_RATE_NOCACHE),
++};
++
++static struct clk_pll rtd1315e_pll_dcsb = {
++	.ssc_ofs   = 0x540,
++	.pll_ofs   = CLK_OFS_INVALID,
++	.pll_type  = CLK_PLL_TYPE_NF_SSC,
++	.freq_tbl  = rtd1315e_bus_tbl,
++	.freq_mask = FREQ_NF_MASK,
++	.clkr.hw.init = CLK_HW_INIT("pll_dcsb", "osc27m", &clk_pll_ro_ops, CLK_GET_RATE_NOCACHE),
++};
++
++static struct clk_pll rtd1315e_pll_ddsa = {
++	.ssc_ofs   = 0x560,
++	.pll_ofs   = 0x120,
++	.pow_loc   = CLK_PLL_CONF_POW_LOC_CTL3,
++	.pll_type  = CLK_PLL_TYPE_NF_SSC,
++	.freq_tbl  = rtd1315e_ddsa_tbl,
++	.freq_mask = FREQ_NF_MASK,
++	.clkr.hw.init = CLK_HW_INIT("pll_ddsa", "osc27m", &rtk_clk_pll_ops,
++		CLK_IS_CRITICAL | CLK_GET_RATE_NOCACHE),
++};
++
++static struct clk_pll rtd1315e_pll_gpu = {
++	.ssc_ofs   = 0x5a0,
++	.pll_ofs   = 0x1C0,
++	.pow_loc   = CLK_PLL_CONF_POW_LOC_CTL2,
++	.pll_type  = CLK_PLL_TYPE_NF_SSC,
++	.freq_tbl  = rtd1315e_gpu_tbl,
++	.freq_mask = FREQ_NF_MASK,
++	.clkr.hw.init = CLK_HW_INIT("pll_gpu", "osc27m", &rtk_clk_pll_ops, CLK_GET_RATE_NOCACHE),
++	.pow_set_rs = 1,
++	.rs_mask = 0x0003c000,
++	.rs_val = 0x00014000,
++	.pow_set_pi_bps = 1,
++};
++
++static struct clk_pll rtd1315e_pll_ve1 = {
++	.pll_ofs   = 0x114,
++	.ssc_ofs   = 0x580,
++	.pow_loc   = CLK_PLL_CONF_POW_LOC_CTL2,
++	.pll_type  = CLK_PLL_TYPE_NF_SSC,
++	.freq_tbl  = rtd1315e_ve_tbl,
++	.freq_mask = FREQ_NF_MASK,
++	.clkr.hw.init = CLK_HW_INIT("pll_ve1", "osc27m", &rtk_clk_pll_ops, CLK_GET_RATE_NOCACHE),
++	.pow_set_rs = 1,
++	.rs_mask = 0x0003c000,
++	.rs_val = 0x00014000,
++	.pow_set_pi_bps = 1,
++};
++
++static struct clk_pll rtd1315e_pll_ve2 = {
++	.ssc_ofs   = 0x5e0,
++	.pll_ofs   = 0x1d0,
++	.pow_loc   = CLK_PLL_CONF_POW_LOC_CTL2,
++	.pll_type  = CLK_PLL_TYPE_NF_SSC,
++	.freq_tbl  = rtd1315e_ve_tbl,
++	.freq_mask = FREQ_NF_MASK,
++	.clkr.hw.init = CLK_HW_INIT("pll_ve2", "osc27m", &rtk_clk_pll_ops, CLK_GET_RATE_NOCACHE | CLK_IGNORE_UNUSED),
++	.pow_set_rs = 1,
++	.rs_mask = 0x0003c000,
++	.rs_val = 0x00014000,
++	.pow_set_pi_bps = 1,
++};
++
++static struct clk_pll rtd1315e_pll_hifi = {
++	.ssc_ofs   = 0x6e0,
++	.pll_ofs   = 0x1d8,
++	.pll_type  = CLK_PLL_TYPE_NF_SSC,
++	.pow_loc   = CLK_PLL_CONF_POW_LOC_CTL2,
++	.freq_tbl  = rtd1315e_hifi_tbl,
++	.freq_mask = FREQ_NF_MASK,
++	.clkr.hw.init = CLK_HW_INIT("pll_hifi", "osc27m", &rtk_clk_pll_ops, CLK_GET_RATE_NOCACHE),
++	.pow_set_rs = 1,
++	.rs_mask = 0x0003c000,
++	.rs_val = 0x00014000,
++	.pow_set_pi_bps = 1,
++};
++
++static struct clk_fixed_factor rtd1315e_pll_emmc_ref = {
++	.div = 1,
++	.mult = 1,
++	.hw.init = CLK_HW_INIT("pll_emmc_ref", "osc27m", &clk_fixed_factor_ops, 0),
++};
++
++static struct clk_pll_mmc rtd1315e_pll_emmc = {
++	.pll_ofs = 0x1f0,
++	.ssc_dig_ofs = 0x6b0,
++	.clkr.hw.init = CLK_HW_INIT("pll_emmc", "pll_emmc_ref", &clk_pll_mmc_v2_ops, 0),
++	.phase0_hw.init = CLK_HW_INIT("pll_emmc_vp0", "pll_emmc", &clk_pll_mmc_phase_ops, 0),
++	.phase1_hw.init = CLK_HW_INIT("pll_emmc_vp1", "pll_emmc", &clk_pll_mmc_phase_ops, 0),
++};
++
++static struct clk_regmap_gate clk_en_misc = {
++	.clkr.hw.init = CLK_HW_INIT_NO_PARENT("clk_en_misc", &rtk_clk_regmap_gate_ops, CLK_IS_CRITICAL),
++	.gate_ofs = 0x50,
++	.bit_idx = 0,
++	.write_en = 1,
++};
++
++static struct clk_regmap_gate clk_en_pcie0 = {
++	.clkr.hw.init = CLK_HW_INIT_NO_PARENT("clk_en_pcie0", &rtk_clk_regmap_gate_ops, 0),
++	.gate_ofs = 0x50,
++	.bit_idx = 2,
++	.write_en = 1,
++};
++
++static struct clk_regmap_gate clk_en_gspi = {
++	.clkr.hw.init = CLK_HW_INIT("clk_en_gspi", "clk_en_misc", &rtk_clk_regmap_gate_ops, 0),
++	.gate_ofs = 0x50,
++	.bit_idx = 6,
++	.write_en = 1,
++};
++
++static struct clk_regmap_gate clk_en_sds = {
++	.clkr.hw.init = CLK_HW_INIT_NO_PARENT("clk_en_sds", &rtk_clk_regmap_gate_ops, 0),
++	.gate_ofs = 0x50,
++	.bit_idx = 12,
++	.write_en = 1,
++};
++
++static struct clk_regmap_gate clk_en_hdmi = {
++	.clkr.hw.init = CLK_HW_INIT_NO_PARENT("clk_en_hdmi", &rtk_clk_regmap_gate_ops, CLK_IGNORE_UNUSED),
++	.gate_ofs = 0x50,
++	.bit_idx = 14,
++	.write_en = 1,
++};
++
++static struct clk_regmap_gate clk_en_gpu = {
++	.clkr.hw.init = CLK_HW_INIT("clk_en_gpu", "pll_gpu", &rtk_clk_regmap_gate_ops, CLK_SET_RATE_PARENT),
++	.gate_ofs = 0x50,
++	.bit_idx = 18,
++	.write_en = 1,
++};
++
++static struct clk_regmap_gate clk_en_ve1 = {
++	.clkr.hw.init = CLK_HW_INIT("clk_en_ve1", "clk_ve1", &rtk_clk_regmap_gate_ops, CLK_SET_RATE_PARENT),
++	.gate_ofs = 0x50,
++	.bit_idx = 20,
++	.write_en = 1,
++};
++
++static struct clk_regmap_gate clk_en_ve2 = {
++	.clkr.hw.init = CLK_HW_INIT("clk_en_ve2", "clk_ve2", &rtk_clk_regmap_gate_ops, CLK_SET_RATE_PARENT | CLK_IGNORE_UNUSED),
++	.gate_ofs = 0x50,
++	.bit_idx = 22,
++	.write_en = 1,
++};
++
++static struct clk_regmap_gate clk_en_cp = {
++	.clkr.hw.init = CLK_HW_INIT_NO_PARENT("clk_en_cp", &rtk_clk_regmap_gate_ops, CLK_IGNORE_UNUSED),
++	.gate_ofs = 0x54,
++	.bit_idx = 2,
++	.write_en = 1,
++};
++
++static struct clk_regmap_gate clk_en_tp = {
++	.clkr.hw.init = CLK_HW_INIT_NO_PARENT("clk_en_tp", &rtk_clk_regmap_gate_ops, CLK_IS_CRITICAL),
++	.gate_ofs = 0x54,
++	.bit_idx = 6,
++	.write_en = 1,
++};
++
++static struct clk_regmap_gate clk_en_nf = {
++	.clkr.hw.init = CLK_HW_INIT_NO_PARENT("clk_en_nf", &rtk_clk_regmap_gate_ops, 0),
++	.gate_ofs = 0x54,
++	.bit_idx = 10,
++	.write_en = 1,
++};
++
++static struct clk_regmap_gate clk_en_emmc = {
++	.clkr.hw.init = CLK_HW_INIT_NO_PARENT("clk_en_emmc", &rtk_clk_regmap_gate_ops, CLK_IS_CRITICAL),
++	.gate_ofs = 0x54,
++	.bit_idx = 12,
++	.write_en = 1,
++};
++
++static struct clk_regmap_gate clk_en_sd = {
++	.clkr.hw.init = CLK_HW_INIT_NO_PARENT("clk_en_sd", &rtk_clk_regmap_gate_ops, 0),
++	.gate_ofs = 0x54,
++	.bit_idx = 14,
++	.write_en = 1,
++};
++
++static struct clk_regmap_gate clk_en_sdio_ip = {
++	.clkr.hw.init = CLK_HW_INIT_NO_PARENT("clk_en_sdio_ip", &rtk_clk_regmap_gate_ops, 0),
++	.gate_ofs = 0x54,
++	.bit_idx = 16,
++	.write_en = 1,
++};
++
++static struct clk_regmap_gate clk_en_mipi = {
++	.clkr.hw.init = CLK_HW_INIT_NO_PARENT("clk_en_mipi", &rtk_clk_regmap_gate_ops, 0),
++	.gate_ofs = 0x54,
++	.bit_idx = 18,
++	.write_en = 1,
++};
++
++static struct clk_regmap_gate clk_en_emmc_ip = {
++	.clkr.hw.init = CLK_HW_INIT("clk_en_emmc_ip", "pll_emmc", &rtk_clk_regmap_gate_ops, CLK_SET_RATE_PARENT | CLK_IS_CRITICAL),
++	.gate_ofs = 0x54,
++	.bit_idx = 20,
++	.write_en = 1,
++};
++
++static struct clk_regmap_gate clk_en_sdio = {
++	.clkr.hw.init = CLK_HW_INIT_NO_PARENT("clk_en_sdio", &rtk_clk_regmap_gate_ops, 0),
++	.gate_ofs = 0x54,
++	.bit_idx = 22,
++	.write_en = 1,
++};
++
++static struct clk_regmap_gate clk_en_sd_ip = {
++	.clkr.hw.init = CLK_HW_INIT_NO_PARENT("clk_en_sd_ip", &rtk_clk_regmap_gate_ops, 0),
++	.gate_ofs = 0x54,
++	.bit_idx = 24,
++	.write_en = 1,
++};
++
++static struct clk_regmap_gate clk_en_cablerx = {
++	.clkr.hw.init = CLK_HW_INIT_NO_PARENT("clk_en_cablerx", &rtk_clk_regmap_gate_ops, 0),
++	.gate_ofs = 0x54,
++	.bit_idx = 26,
++	.write_en = 1,
++};
++
++static struct clk_regmap_gate clk_en_tpb = {
++	.clkr.hw.init = CLK_HW_INIT_NO_PARENT("clk_en_tpb", &rtk_clk_regmap_gate_ops, 0),
++	.gate_ofs = 0x54,
++	.bit_idx = 28,
++	.write_en = 1,
++};
++
++static struct clk_regmap_gate clk_en_misc_sc1 = {
++	.clkr.hw.init = CLK_HW_INIT("clk_en_misc_sc1", "clk_en_misc", &rtk_clk_regmap_gate_ops, 0),
++	.gate_ofs = 0x54,
++	.bit_idx = 30,
++	.write_en = 1,
++};
++
++static struct clk_regmap_gate clk_en_misc_i2c_3 = {
++	.clkr.hw.init = CLK_HW_INIT("clk_en_misc_i2c_3", "clk_en_misc", &rtk_clk_regmap_gate_ops, 0),
++	.gate_ofs = 0x58,
++	.bit_idx = 0,
++	.write_en = 1,
++};
++
++static struct clk_regmap_gate clk_en_jpeg = {
++	.clkr.hw.init = CLK_HW_INIT_NO_PARENT("clk_en_jpeg", &rtk_clk_regmap_gate_ops, 0),
++	.gate_ofs = 0x58,
++	.bit_idx = 4,
++	.write_en = 1,
++};
++
++static struct clk_regmap_gate clk_en_misc_sc0 = {
++	.clkr.hw.init = CLK_HW_INIT("clk_en_misc_sc0", "clk_en_misc", &rtk_clk_regmap_gate_ops, 0),
++	.gate_ofs = 0x58,
++	.bit_idx = 10,
++	.write_en = 1,
++};
++
++static struct clk_regmap_gate clk_en_hdmirx = {
++	.clkr.hw.init = CLK_HW_INIT_NO_PARENT("clk_en_hdmirx", &rtk_clk_regmap_gate_ops, 0),
++	.gate_ofs = 0x58,
++	.bit_idx = 26,
++	.write_en = 1,
++};
++
++static struct clk_regmap_gate clk_en_hse = {
++	.clkr.hw.init = CLK_HW_INIT_NO_PARENT("clk_en_hse", &rtk_clk_regmap_gate_ops, CLK_IS_CRITICAL),
++	.gate_ofs = 0x58,
++	.bit_idx = 28,
++	.write_en = 1,
++};
++
++static struct clk_regmap_gate clk_en_ur2 = {
++	.clkr.hw.init = CLK_HW_INIT("clk_en_ur2", "clk_en_misc", &rtk_clk_regmap_gate_ops, 0),
++	.gate_ofs = 0x58,
++	.bit_idx = 30,
++	.write_en = 1,
++};
++
++static struct clk_regmap_gate clk_en_ur1 = {
++	.clkr.hw.init = CLK_HW_INIT("clk_en_ur1", "clk_en_misc", &rtk_clk_regmap_gate_ops, 0),
++	.gate_ofs = 0x5c,
++	.bit_idx = 0,
++	.write_en = 1,
++};
++
++static struct clk_regmap_gate clk_en_fan = {
++	.clkr.hw.init = CLK_HW_INIT("clk_en_fan", "clk_en_misc", &rtk_clk_regmap_gate_ops, 0),
++	.gate_ofs = 0x5c,
++	.bit_idx = 2,
++	.write_en = 1,
++};
++
++static struct clk_regmap_gate clk_en_sata_wrap_sys = {
++	.clkr.hw.init = CLK_HW_INIT_NO_PARENT("clk_en_sata_wrap_sys", &rtk_clk_regmap_gate_ops, 0),
++	.gate_ofs = 0x5c,
++	.bit_idx = 8,
++	.write_en = 1,
++};
++
++static struct clk_regmap_gate clk_en_sata_wrap_sysh = {
++	.clkr.hw.init = CLK_HW_INIT_NO_PARENT("clk_en_sata_wrap_sysh", &rtk_clk_regmap_gate_ops, 0),
++	.gate_ofs = 0x5c,
++	.bit_idx = 10,
++	.write_en = 1,
++};
++
++static struct clk_regmap_gate clk_en_sata_mac_sysh = {
++	.clkr.hw.init = CLK_HW_INIT_NO_PARENT("clk_en_sata_mac_sysh", &rtk_clk_regmap_gate_ops, 0),
++	.gate_ofs = 0x5c,
++	.bit_idx = 12,
++	.write_en = 1,
++};
++
++static struct clk_regmap_gate clk_en_r2rdsc = {
++	.clkr.hw.init = CLK_HW_INIT_NO_PARENT("clk_en_r2rdsc", &rtk_clk_regmap_gate_ops, 0),
++	.gate_ofs = 0x5c,
++	.bit_idx = 14,
++	.write_en = 1,
++};
++
++static struct clk_regmap_gate clk_en_tpc = {
++	.clkr.hw.init = CLK_HW_INIT_NO_PARENT("clk_en_tpc", &rtk_clk_regmap_gate_ops, 0),
++	.gate_ofs = 0x5c,
++	.bit_idx = 16,
++	.write_en = 1,
++};
++
++static struct clk_regmap_gate clk_en_pcie1 = {
++	.clkr.hw.init = CLK_HW_INIT_NO_PARENT("clk_en_pcie1", &rtk_clk_regmap_gate_ops, 0),
++	.gate_ofs = 0x5c,
++	.bit_idx = 18,
++	.write_en = 1,
++};
++
++static struct clk_regmap_gate clk_en_misc_i2c_4 = {
++	.clkr.hw.init = CLK_HW_INIT("clk_en_misc_i2c_4", "clk_en_misc", &rtk_clk_regmap_gate_ops, 0),
++	.gate_ofs = 0x5c,
++	.bit_idx = 20,
++	.write_en = 1,
++};
++
++static struct clk_regmap_gate clk_en_misc_i2c_5 = {
++	.clkr.hw.init = CLK_HW_INIT("clk_en_misc_i2c_5", "clk_en_misc", &rtk_clk_regmap_gate_ops, 0),
++	.gate_ofs = 0x5c,
++	.bit_idx = 22,
++	.write_en = 1,
++};
++
++static struct clk_regmap_gate clk_en_tsio = {
++	.clkr.hw.init = CLK_HW_INIT_NO_PARENT("clk_en_tsio", &rtk_clk_regmap_gate_ops, CLK_IGNORE_UNUSED),
++	.gate_ofs = 0x5c,
++	.bit_idx = 24,
++	.write_en = 1,
++};
++
++static struct clk_regmap_gate clk_en_ve3 = {
++	.clkr.hw.init = CLK_HW_INIT("clk_en_ve3", "clk_ve3", &rtk_clk_regmap_gate_ops, CLK_SET_RATE_PARENT),
++	.gate_ofs = 0x5c,
++	.bit_idx = 26,
++	.write_en = 1,
++};
++
++static struct clk_regmap_gate clk_en_edp = {
++	.clkr.hw.init = CLK_HW_INIT_NO_PARENT("clk_en_edp", &rtk_clk_regmap_gate_ops, 0),
++	.gate_ofs = 0x5c,
++	.bit_idx = 28,
++	.write_en = 1,
++};
++
++static struct clk_regmap_gate clk_en_tsio_trx = {
++	.clkr.hw.init = CLK_HW_INIT_NO_PARENT("clk_en_tsio_trx", &rtk_clk_regmap_gate_ops, CLK_IGNORE_UNUSED),
++	.gate_ofs = 0x5c,
++	.bit_idx = 30,
++	.write_en = 1,
++};
++
++static struct clk_regmap_gate clk_en_pcie2 = {
++	.clkr.hw.init = CLK_HW_INIT_NO_PARENT("clk_en_pcie2", &rtk_clk_regmap_gate_ops, 0),
++	.gate_ofs = 0x8c,
++	.bit_idx = 0,
++	.write_en = 1,
++};
++
++static struct clk_regmap_gate clk_en_lite = {
++	.clkr.hw.init = CLK_HW_INIT_NO_PARENT("clk_en_lite", &rtk_clk_regmap_gate_ops, 0),
++	.gate_ofs = 0x8c,
++	.bit_idx = 6,
++	.write_en = 1,
++};
++
++static struct clk_regmap_gate clk_en_mipi_dsi = {
++	.clkr.hw.init = CLK_HW_INIT_NO_PARENT("clk_en_mipi_dsi", &rtk_clk_regmap_gate_ops, 0),
++	.gate_ofs = 0x8c,
++	.bit_idx = 8,
++	.write_en = 1,
++};
++
++static struct clk_regmap_gate clk_en_aucpu0 = {
++	.clkr.hw.init = CLK_HW_INIT_NO_PARENT("clk_en_aucpu0", &rtk_clk_regmap_gate_ro_ops, 0),
++	.gate_ofs = 0x8c,
++	.bit_idx = 14,
++	.write_en = 1,
++};
++
++static struct clk_regmap_gate clk_en_cablerx_q = {
++	.clkr.hw.init = CLK_HW_INIT_NO_PARENT("clk_en_cablerx_q", &rtk_clk_regmap_gate_ops, 0),
++	.gate_ofs = 0x8c,
++	.bit_idx = 16,
++	.write_en = 1,
++};
++
++static struct clk_regmap_gate clk_en_hdmitop = {
++	.clkr.hw.init = CLK_HW_INIT_NO_PARENT("clk_en_hdmitop", &rtk_clk_regmap_gate_ops, CLK_IGNORE_UNUSED),
++	.gate_ofs = 0x8c,
++	.bit_idx = 20,
++	.write_en = 1,
++};
++
++static struct clk_regmap_gate clk_en_mdlm2m = {
++	.clkr.hw.init = CLK_HW_INIT_NO_PARENT("clk_en_mdlm2m", &rtk_clk_regmap_gate_ops, 0),
++	.gate_ofs = 0xb0,
++	.bit_idx = 6,
++	.write_en = 1,
++};
++
++static const char * const clk_hifi_parents[] = { "pll_hifi", "pll_hifi", "pll_gpu", "pll_dcsb" };
++
++static struct clk_regmap_mux clk_hifi = {
++	.clkr.hw.init = CLK_HW_INIT_PARENTS("clk_hifi", clk_hifi_parents, &rtk_clk_regmap_mux_ops,
++					    CLK_SET_RATE_PARENT | CLK_SET_RATE_NO_REPARENT),
++	.mux_ofs = 0x28,
++	.shift = 0,
++	.mask = 0x3,
++};
++
++static const char * const clk_hifi_iso_parents[] = { "pll_hifi", "osc27m", "clk_sys", "clk_sys" };
++
++static struct clk_regmap_mux clk_hifi_iso = {
++	.clkr.hw.init = CLK_HW_INIT_PARENTS("clk_hifi_iso", clk_hifi_iso_parents, &rtk_clk_regmap_mux_ops,
++					    CLK_SET_RATE_PARENT | CLK_SET_RATE_NO_REPARENT),
++	.mux_ofs = 0x28,
++	.shift = 8,
++	.mask = 0x3,
++};
++
++static const char * const clk_ve_parents[] = { "pll_vodma", "clk_sysh", "pll_ve1", "pll_ve2" };
++
++static struct clk_regmap_mux clk_ve1 = {
++	.clkr.hw.init = CLK_HW_INIT_PARENTS("clk_ve1", clk_ve_parents, &rtk_clk_regmap_mux_ops,
++					    CLK_SET_RATE_PARENT | CLK_SET_RATE_NO_REPARENT),
++	.mux_ofs = 0x4c,
++	.shift = 0,
++	.mask = 0x7,
++};
++
++static struct clk_regmap_mux clk_ve2 = {
++	.clkr.hw.init = CLK_HW_INIT_PARENTS("clk_ve2", clk_ve_parents, &rtk_clk_regmap_mux_ops,
++					    CLK_SET_RATE_PARENT | CLK_SET_RATE_NO_REPARENT | CLK_IGNORE_UNUSED),
++	.mux_ofs = 0x4c,
++	.shift = 3,
++	.mask = 0x7,
++};
++
++static struct clk_regmap_mux clk_ve3 = {
++	.clkr.hw.init = CLK_HW_INIT_PARENTS("clk_ve3", clk_ve_parents, &rtk_clk_regmap_mux_ops,
++					    CLK_SET_RATE_PARENT | CLK_SET_RATE_NO_REPARENT),
++	.mux_ofs = 0x4c,
++	.shift = 6,
++	.mask = 0x7,
++};
++
++static struct clk_regmap_mux clk_ve3_bpu = {
++	.clkr.hw.init = CLK_HW_INIT_PARENTS("clk_ve3_bpu", clk_ve_parents, &rtk_clk_regmap_mux_ops,
++					    CLK_SET_RATE_PARENT | CLK_SET_RATE_NO_REPARENT),
++	.mux_ofs = 0x4c,
++	.shift = 9,
++	.mask = 0x7,
++};
++
++static struct rtk_reset_bank rtd1319d_cc_reset_banks[] = {
++	{ .ofs = 0x000, .write_en = 1, },
++	{ .ofs = 0x004, .write_en = 1, },
++	{ .ofs = 0x008, .write_en = 1, },
++	{ .ofs = 0x00c, .write_en = 1, },
++	{ .ofs = 0x068, .write_en = 1, },
++	{ .ofs = 0x090, .write_en = 1, },
++	{ .ofs = 0x454, },
++	{ .ofs = 0x458, },
++	{ .ofs = 0x464, },
++	{ .ofs = 0x0b8, .write_en = 1, }
++};
++
++static struct clk_regmap *rtd1319d_cc_regmap_clks[] = {
++	&pll_bus.clkr,
++	&pll_dcsb.clkr,
++	&pll_ddsa.clkr,
++	&pll_gpu.clkr,
++	&pll_ve1.clkr,
++	&pll_ve2.clkr,
++	&pll_dif.clkr,
++	&pll_psaud1a.clkr,
++	&pll_psaud2a.clkr,
++	&pll_hifi.clkr,
++	&clk_sc0.clkr,
++	&clk_sc1.clkr,
++	&clk_det_pll_bus.clkr,
++	&clk_det_pll_dcsb.clkr,
++	&clk_det_pll_acpu.clkr,
++	&clk_det_pll_ddsa.clkr,
++	&clk_det_pll_gpu.clkr,
++	&clk_det_pll_ve1.clkr,
++	&clk_det_pll_ve2.clkr,
++	&clk_det_pll_hifi.clkr,
++	&pll_emmc.clkr,
++	&rtd1315e_pll_bus.clkr,
++	&rtd1315e_pll_dcsb.clkr,
++	&rtd1315e_pll_ddsa.clkr,
++	&rtd1315e_pll_gpu.clkr,
++	&rtd1315e_pll_ve1.clkr,
++	&rtd1315e_pll_ve2.clkr,
++	&rtd1315e_pll_hifi.clkr,
++	&rtd1315e_pll_emmc.clkr,
++	&clk_en_misc.clkr,
++	&clk_en_pcie0.clkr,
++	&clk_en_gspi.clkr,
++	&clk_en_sds.clkr,
++	&clk_en_hdmi.clkr,
++	&clk_en_gpu.clkr,
++	&clk_en_ve1.clkr,
++	&clk_en_ve2.clkr,
++	&clk_en_cp.clkr,
++	&clk_en_tp.clkr,
++	&clk_en_nf.clkr,
++	&clk_en_emmc.clkr,
++	&clk_en_sd.clkr,
++	&clk_en_sdio_ip.clkr,
++	&clk_en_mipi.clkr,
++	&clk_en_emmc_ip.clkr,
++	&clk_en_sdio.clkr,
++	&clk_en_sd_ip.clkr,
++	&clk_en_cablerx.clkr,
++	&clk_en_tpb.clkr,
++	&clk_en_misc_sc1.clkr,
++	&clk_en_misc_i2c_3.clkr,
++	&clk_en_jpeg.clkr,
++	&clk_en_misc_sc0.clkr,
++	&clk_en_hdmirx.clkr,
++	&clk_en_hse.clkr,
++	&clk_en_ur2.clkr,
++	&clk_en_ur1.clkr,
++	&clk_en_fan.clkr,
++	&clk_en_sata_wrap_sys.clkr,
++	&clk_en_sata_wrap_sysh.clkr,
++	&clk_en_sata_mac_sysh.clkr,
++	&clk_en_r2rdsc.clkr,
++	&clk_en_tpc.clkr,
++	&clk_en_pcie1.clkr,
++	&clk_en_misc_i2c_4.clkr,
++	&clk_en_misc_i2c_5.clkr,
++	&clk_en_tsio.clkr,
++	&clk_en_ve3.clkr,
++	&clk_en_edp.clkr,
++	&clk_en_tsio_trx.clkr,
++	&clk_en_pcie2.clkr,
++	&clk_en_lite.clkr,
++	&clk_en_mipi_dsi.clkr,
++	&clk_en_aucpu0.clkr,
++	&clk_en_cablerx_q.clkr,
++	&clk_en_hdmitop.clkr,
++	&clk_en_mdlm2m.clkr,
++	&clk_hifi.clkr,
++	&clk_hifi_iso.clkr,
++	&clk_ve1.clkr,
++	&clk_ve2.clkr,
++	&clk_ve3.clkr,
++	&clk_ve3_bpu.clkr,
++};
++
++static struct clk_hw_onecell_data rtd1319d_cc_hw_data = {
++	.num = RTD1319D_CRT_CLK_MAX,
++	.hws = {
++		[RTD1319D_CRT_CLK_EN_MISC] = &__clk_regmap_gate_hw(&clk_en_misc),
++		[RTD1319D_CRT_CLK_EN_PCIE0] = &__clk_regmap_gate_hw(&clk_en_pcie0),
++		[RTD1319D_CRT_CLK_EN_GSPI] = &__clk_regmap_gate_hw(&clk_en_gspi),
++		[RTD1319D_CRT_CLK_EN_SDS] = &__clk_regmap_gate_hw(&clk_en_sds),
++		[RTD1319D_CRT_CLK_EN_HDMI] = &__clk_regmap_gate_hw(&clk_en_hdmi),
++		[RTD1319D_CRT_CLK_EN_GPU] = &__clk_regmap_gate_hw(&clk_en_gpu),
++		[RTD1319D_CRT_CLK_EN_VE1] = &__clk_regmap_gate_hw(&clk_en_ve1),
++		[RTD1319D_CRT_CLK_EN_VE2] = &__clk_regmap_gate_hw(&clk_en_ve2),
++		[RTD1319D_CRT_CLK_EN_CP] = &__clk_regmap_gate_hw(&clk_en_cp),
++		[RTD1319D_CRT_CLK_EN_TP] = &__clk_regmap_gate_hw(&clk_en_tp),
++		[RTD1319D_CRT_CLK_EN_NF] = &__clk_regmap_gate_hw(&clk_en_nf),
++		[RTD1319D_CRT_CLK_EN_EMMC] = &__clk_regmap_gate_hw(&clk_en_emmc),
++		[RTD1319D_CRT_CLK_EN_SD] = &__clk_regmap_gate_hw(&clk_en_sd),
++		[RTD1319D_CRT_CLK_EN_SDIO_IP] = &__clk_regmap_gate_hw(&clk_en_sdio_ip),
++		[RTD1319D_CRT_CLK_EN_MIPI] = &__clk_regmap_gate_hw(&clk_en_mipi),
++		[RTD1319D_CRT_CLK_EN_EMMC_IP] = &__clk_regmap_gate_hw(&clk_en_emmc_ip),
++		[RTD1319D_CRT_CLK_EN_SDIO] = &__clk_regmap_gate_hw(&clk_en_sdio),
++		[RTD1319D_CRT_CLK_EN_SD_IP] = &__clk_regmap_gate_hw(&clk_en_sd_ip),
++		[RTD1319D_CRT_CLK_EN_CABLERX] = &__clk_regmap_gate_hw(&clk_en_cablerx),
++		[RTD1319D_CRT_CLK_EN_TPB] = &__clk_regmap_gate_hw(&clk_en_tpb),
++		[RTD1319D_CRT_CLK_EN_MISC_SC1] = &__clk_regmap_gate_hw(&clk_en_misc_sc1),
++		[RTD1319D_CRT_CLK_EN_MISC_I2C_3] = &__clk_regmap_gate_hw(&clk_en_misc_i2c_3),
++		[RTD1319D_CRT_CLK_EN_JPEG] = &__clk_regmap_gate_hw(&clk_en_jpeg),
++		[RTD1319D_CRT_CLK_EN_MISC_SC0] = &__clk_regmap_gate_hw(&clk_en_misc_sc0),
++		[RTD1319D_CRT_CLK_EN_HDMIRX] = &__clk_regmap_gate_hw(&clk_en_hdmirx),
++		[RTD1319D_CRT_CLK_EN_HSE] = &__clk_regmap_gate_hw(&clk_en_hse),
++		[RTD1319D_CRT_CLK_EN_UR2] = &__clk_regmap_gate_hw(&clk_en_ur2),
++		[RTD1319D_CRT_CLK_EN_UR1] = &__clk_regmap_gate_hw(&clk_en_ur1),
++		[RTD1319D_CRT_CLK_EN_FAN] = &__clk_regmap_gate_hw(&clk_en_fan),
++		[RTD1319D_CRT_CLK_EN_SATA_WRAP_SYS] = &__clk_regmap_gate_hw(&clk_en_sata_wrap_sys),
++		[RTD1319D_CRT_CLK_EN_SATA_WRAP_SYSH] = &__clk_regmap_gate_hw(&clk_en_sata_wrap_sysh),
++		[RTD1319D_CRT_CLK_EN_SATA_MAC_SYSH] = &__clk_regmap_gate_hw(&clk_en_sata_mac_sysh),
++		[RTD1319D_CRT_CLK_EN_R2RDSC] = &__clk_regmap_gate_hw(&clk_en_r2rdsc),
++		[RTD1319D_CRT_CLK_EN_TPC] = &__clk_regmap_gate_hw(&clk_en_tpc),
++		[RTD1319D_CRT_CLK_EN_PCIE1] = &__clk_regmap_gate_hw(&clk_en_pcie1),
++		[RTD1319D_CRT_CLK_EN_MISC_I2C_4] = &__clk_regmap_gate_hw(&clk_en_misc_i2c_4),
++		[RTD1319D_CRT_CLK_EN_MISC_I2C_5] = &__clk_regmap_gate_hw(&clk_en_misc_i2c_5),
++		[RTD1319D_CRT_CLK_EN_TSIO] = &__clk_regmap_gate_hw(&clk_en_tsio),
++		[RTD1319D_CRT_CLK_EN_VE3] = &__clk_regmap_gate_hw(&clk_en_ve3),
++		[RTD1319D_CRT_CLK_EN_EDP] = &__clk_regmap_gate_hw(&clk_en_edp),
++		[RTD1319D_CRT_CLK_EN_TSIO_TRX] = &__clk_regmap_gate_hw(&clk_en_tsio_trx),
++		[RTD1319D_CRT_CLK_EN_PCIE2] = &__clk_regmap_gate_hw(&clk_en_pcie2),
++		[RTD1319D_CRT_CLK_EN_LITE] = &__clk_regmap_gate_hw(&clk_en_lite),
++		[RTD1319D_CRT_CLK_EN_MIPI_DSI] = &__clk_regmap_gate_hw(&clk_en_mipi_dsi),
++		[RTD1319D_CRT_CLK_EN_AUCPU0] = &__clk_regmap_gate_hw(&clk_en_aucpu0),
++		[RTD1319D_CRT_CLK_EN_CABLERX_Q] = &__clk_regmap_gate_hw(&clk_en_cablerx_q),
++		[RTD1319D_CRT_CLK_EN_HDMITOP] = &__clk_regmap_gate_hw(&clk_en_hdmitop),
++		[RTD1319D_CRT_CLK_EN_MDLM2M] = &__clk_regmap_gate_hw(&clk_en_mdlm2m),
++		[RTD1319D_CRT_PLL_BUS] = &__clk_pll_hw(&pll_bus),
++		[RTD1319D_CRT_PLL_DCSB] = &__clk_pll_hw(&pll_dcsb),
++		[RTD1319D_CRT_CLK_SYS] = &clk_sys.hw,
++		[RTD1319D_CRT_CLK_SYSH] = &clk_sysh.hw,
++		[RTD1319D_CRT_PLL_DDSA] = &__clk_pll_hw(&pll_ddsa),
++		[RTD1319D_CRT_PLL_GPU] = &__clk_pll_hw(&pll_gpu),
++		[RTD1319D_CRT_PLL_VE1] = &__clk_pll_hw(&pll_ve1),
++		[RTD1319D_CRT_PLL_VE2] = &__clk_pll_hw(&pll_ve2),
++		[RTD1319D_CRT_CLK_VE1] = &__clk_regmap_mux_hw(&clk_ve1),
++		[RTD1319D_CRT_CLK_VE2] = &__clk_regmap_mux_hw(&clk_ve2),
++		[RTD1319D_CRT_CLK_VE3] = &__clk_regmap_mux_hw(&clk_ve3),
++		[RTD1319D_CRT_CLK_VE3_BPU] = &__clk_regmap_mux_hw(&clk_ve3_bpu),
++		[RTD1319D_CRT_PLL_DIF] = &__clk_pll_dif_hw(&pll_dif),
++		[RTD1319D_CRT_PLL_PSAUD1A] = &__clk_pll_psaud_hw(&pll_psaud1a),
++		[RTD1319D_CRT_PLL_PSAUD2A] = &__clk_pll_psaud_hw(&pll_psaud2a),
++		[RTD1319D_CRT_PLL_HIFI] = &__clk_pll_hw(&pll_hifi),
++		[RTD1319D_CRT_CLK_HIFI] = &__clk_regmap_mux_hw(&clk_hifi),
++		[RTD1319D_CRT_CLK_HIFI_ISO] = &__clk_regmap_mux_hw(&clk_hifi_iso),
++		[RTD1319D_CRT_PLL_EMMC_REF] = &pll_emmc_ref.hw,
++		[RTD1319D_CRT_PLL_EMMC] = &__clk_pll_mmc_hw(&pll_emmc),
++		[RTD1319D_CRT_PLL_EMMC_VP0] = &pll_emmc.phase0_hw,
++		[RTD1319D_CRT_PLL_EMMC_VP1] = &pll_emmc.phase1_hw,
++		[RTD1319D_CRT_CLK_SC0] = &__clk_regmap_mux_hw(&clk_sc0),
++		[RTD1319D_CRT_CLK_SC1] = &__clk_regmap_mux_hw(&clk_sc1),
++		[RTD1319D_CRT_CLK_DET_PLL_BUS] = &__clk_regmap_clkdet_hw(&clk_det_pll_bus),
++		[RTD1319D_CRT_CLK_DET_PLL_DCSB] = &__clk_regmap_clkdet_hw(&clk_det_pll_dcsb),
++		[RTD1319D_CRT_CLK_DET_PLL_ACPU] = &__clk_regmap_clkdet_hw(&clk_det_pll_acpu),
++		[RTD1319D_CRT_CLK_DET_PLL_DDSA] = &__clk_regmap_clkdet_hw(&clk_det_pll_ddsa),
++		[RTD1319D_CRT_CLK_DET_PLL_GPU] = &__clk_regmap_clkdet_hw(&clk_det_pll_gpu),
++		[RTD1319D_CRT_CLK_DET_PLL_VE1] = &__clk_regmap_clkdet_hw(&clk_det_pll_ve1),
++		[RTD1319D_CRT_CLK_DET_PLL_VE2] = &__clk_regmap_clkdet_hw(&clk_det_pll_ve2),
++		[RTD1319D_CRT_CLK_DET_PLL_HIFI] = &__clk_regmap_clkdet_hw(&clk_det_pll_hifi),
++		[RTD1319D_CRT_CLK_MAX] = NULL,
++	},
++};
++
++static const struct rtk_clk_desc rtd1319d_cc_desc = {
++	.clk_data = &rtd1319d_cc_hw_data,
++	.clks = rtd1319d_cc_regmap_clks,
++	.num_clks = ARRAY_SIZE(rtd1319d_cc_regmap_clks),
++	.reset_banks = rtd1319d_cc_reset_banks,
++	.num_reset_banks = ARRAY_SIZE(rtd1319d_cc_reset_banks),
++};
++
++static struct clk_hw_onecell_data rtd1315e_cc_hw_data = {
++	.num = RTD1319D_CRT_CLK_MAX,
++	.hws = {
++		[RTD1319D_CRT_CLK_EN_MISC] = &__clk_regmap_gate_hw(&clk_en_misc),
++		[RTD1319D_CRT_CLK_EN_PCIE0] = &__clk_regmap_gate_hw(&clk_en_pcie0),
++		[RTD1319D_CRT_CLK_EN_GSPI] = &__clk_regmap_gate_hw(&clk_en_gspi),
++		[RTD1319D_CRT_CLK_EN_SDS] = &__clk_regmap_gate_hw(&clk_en_sds),
++		[RTD1319D_CRT_CLK_EN_HDMI] = &__clk_regmap_gate_hw(&clk_en_hdmi),
++		[RTD1319D_CRT_CLK_EN_GPU] = &__clk_regmap_gate_hw(&clk_en_gpu),
++		[RTD1319D_CRT_CLK_EN_VE1] = &__clk_regmap_gate_hw(&clk_en_ve1),
++		[RTD1319D_CRT_CLK_EN_VE2] = &__clk_regmap_gate_hw(&clk_en_ve2),
++		[RTD1319D_CRT_CLK_EN_CP] = &__clk_regmap_gate_hw(&clk_en_cp),
++		[RTD1319D_CRT_CLK_EN_TP] = &__clk_regmap_gate_hw(&clk_en_tp),
++		[RTD1319D_CRT_CLK_EN_NF] = &__clk_regmap_gate_hw(&clk_en_nf),
++		[RTD1319D_CRT_CLK_EN_EMMC] = &__clk_regmap_gate_hw(&clk_en_emmc),
++		[RTD1319D_CRT_CLK_EN_SD] = &__clk_regmap_gate_hw(&clk_en_sd),
++		[RTD1319D_CRT_CLK_EN_SDIO_IP] = &__clk_regmap_gate_hw(&clk_en_sdio_ip),
++		[RTD1319D_CRT_CLK_EN_MIPI] = &__clk_regmap_gate_hw(&clk_en_mipi),
++		[RTD1319D_CRT_CLK_EN_EMMC_IP] = &__clk_regmap_gate_hw(&clk_en_emmc_ip),
++		[RTD1319D_CRT_CLK_EN_SDIO] = &__clk_regmap_gate_hw(&clk_en_sdio),
++		[RTD1319D_CRT_CLK_EN_SD_IP] = &__clk_regmap_gate_hw(&clk_en_sd_ip),
++		[RTD1319D_CRT_CLK_EN_CABLERX] = &__clk_regmap_gate_hw(&clk_en_cablerx),
++		[RTD1319D_CRT_CLK_EN_TPB] = &__clk_regmap_gate_hw(&clk_en_tpb),
++		[RTD1319D_CRT_CLK_EN_MISC_SC1] = &__clk_regmap_gate_hw(&clk_en_misc_sc1),
++		[RTD1319D_CRT_CLK_EN_MISC_I2C_3] = &__clk_regmap_gate_hw(&clk_en_misc_i2c_3),
++		[RTD1319D_CRT_CLK_EN_JPEG] = &__clk_regmap_gate_hw(&clk_en_jpeg),
++		[RTD1319D_CRT_CLK_EN_MISC_SC0] = &__clk_regmap_gate_hw(&clk_en_misc_sc0),
++		[RTD1319D_CRT_CLK_EN_HDMIRX] = &__clk_regmap_gate_hw(&clk_en_hdmirx),
++		[RTD1319D_CRT_CLK_EN_HSE] = &__clk_regmap_gate_hw(&clk_en_hse),
++		[RTD1319D_CRT_CLK_EN_UR2] = &__clk_regmap_gate_hw(&clk_en_ur2),
++		[RTD1319D_CRT_CLK_EN_UR1] = &__clk_regmap_gate_hw(&clk_en_ur1),
++		[RTD1319D_CRT_CLK_EN_FAN] = &__clk_regmap_gate_hw(&clk_en_fan),
++		[RTD1319D_CRT_CLK_EN_SATA_WRAP_SYS] = &__clk_regmap_gate_hw(&clk_en_sata_wrap_sys),
++		[RTD1319D_CRT_CLK_EN_SATA_WRAP_SYSH] = &__clk_regmap_gate_hw(&clk_en_sata_wrap_sysh),
++		[RTD1319D_CRT_CLK_EN_SATA_MAC_SYSH] = &__clk_regmap_gate_hw(&clk_en_sata_mac_sysh),
++		[RTD1319D_CRT_CLK_EN_R2RDSC] = &__clk_regmap_gate_hw(&clk_en_r2rdsc),
++		[RTD1319D_CRT_CLK_EN_TPC] = &__clk_regmap_gate_hw(&clk_en_tpc),
++		[RTD1319D_CRT_CLK_EN_PCIE1] = &__clk_regmap_gate_hw(&clk_en_pcie1),
++		[RTD1319D_CRT_CLK_EN_MISC_I2C_4] = &__clk_regmap_gate_hw(&clk_en_misc_i2c_4),
++		[RTD1319D_CRT_CLK_EN_MISC_I2C_5] = &__clk_regmap_gate_hw(&clk_en_misc_i2c_5),
++		[RTD1319D_CRT_CLK_EN_TSIO] = &__clk_regmap_gate_hw(&clk_en_tsio),
++		[RTD1319D_CRT_CLK_EN_VE3] = &__clk_regmap_gate_hw(&clk_en_ve3),
++		[RTD1319D_CRT_CLK_EN_EDP] = &__clk_regmap_gate_hw(&clk_en_edp),
++		[RTD1319D_CRT_CLK_EN_TSIO_TRX] = &__clk_regmap_gate_hw(&clk_en_tsio_trx),
++		[RTD1319D_CRT_CLK_EN_PCIE2] = &__clk_regmap_gate_hw(&clk_en_pcie2),
++		[RTD1319D_CRT_CLK_EN_LITE] = &__clk_regmap_gate_hw(&clk_en_lite),
++		[RTD1319D_CRT_CLK_EN_MIPI_DSI] = &__clk_regmap_gate_hw(&clk_en_mipi_dsi),
++		[RTD1319D_CRT_CLK_EN_AUCPU0] = &__clk_regmap_gate_hw(&clk_en_aucpu0),
++		[RTD1319D_CRT_CLK_EN_CABLERX_Q] = &__clk_regmap_gate_hw(&clk_en_cablerx_q),
++		[RTD1319D_CRT_CLK_EN_HDMITOP] = &__clk_regmap_gate_hw(&clk_en_hdmitop),
++		[RTD1319D_CRT_CLK_EN_MDLM2M] = &__clk_regmap_gate_hw(&clk_en_mdlm2m),
++		[RTD1319D_CRT_PLL_BUS] = &__clk_pll_hw(&rtd1315e_pll_bus),
++		[RTD1319D_CRT_PLL_DCSB] = &__clk_pll_hw(&rtd1315e_pll_dcsb),
++		[RTD1319D_CRT_CLK_SYS] = &clk_sys.hw,
++		[RTD1319D_CRT_CLK_SYSH] = &clk_sysh.hw,
++		[RTD1319D_CRT_PLL_DDSA] = &__clk_pll_hw(&rtd1315e_pll_ddsa),
++		[RTD1319D_CRT_PLL_GPU] = &__clk_pll_hw(&rtd1315e_pll_gpu),
++		[RTD1319D_CRT_PLL_VE1] = &__clk_pll_hw(&rtd1315e_pll_ve1),
++		[RTD1319D_CRT_PLL_VE2] = &__clk_pll_hw(&rtd1315e_pll_ve2),
++		[RTD1319D_CRT_CLK_VE1] = &__clk_regmap_mux_hw(&clk_ve1),
++		[RTD1319D_CRT_CLK_VE2] = &__clk_regmap_mux_hw(&clk_ve2),
++		[RTD1319D_CRT_CLK_VE3] = &__clk_regmap_mux_hw(&clk_ve3),
++		[RTD1319D_CRT_CLK_VE3_BPU] = &__clk_regmap_mux_hw(&clk_ve3_bpu),
++		[RTD1319D_CRT_PLL_DIF] = &__clk_pll_dif_hw(&pll_dif),
++		[RTD1319D_CRT_PLL_PSAUD1A] = &__clk_pll_psaud_hw(&pll_psaud1a),
++		[RTD1319D_CRT_PLL_PSAUD2A] = &__clk_pll_psaud_hw(&pll_psaud2a),
++		[RTD1319D_CRT_PLL_HIFI] = &__clk_pll_hw(&rtd1315e_pll_hifi),
++		[RTD1319D_CRT_CLK_HIFI] = &__clk_regmap_mux_hw(&clk_hifi),
++		[RTD1319D_CRT_CLK_HIFI_ISO] = &__clk_regmap_mux_hw(&clk_hifi_iso),
++		[RTD1319D_CRT_PLL_EMMC_REF] = &rtd1315e_pll_emmc_ref.hw,
++		[RTD1319D_CRT_PLL_EMMC] = &__clk_pll_mmc_hw(&rtd1315e_pll_emmc),
++		[RTD1319D_CRT_PLL_EMMC_VP0] = &rtd1315e_pll_emmc.phase0_hw,
++		[RTD1319D_CRT_PLL_EMMC_VP1] = &rtd1315e_pll_emmc.phase1_hw,
++		[RTD1319D_CRT_CLK_SC0] = &__clk_regmap_mux_hw(&clk_sc0),
++		[RTD1319D_CRT_CLK_SC1] = &__clk_regmap_mux_hw(&clk_sc1),
++		[RTD1319D_CRT_CLK_DET_PLL_BUS] = &__clk_regmap_clkdet_hw(&clk_det_pll_bus),
++		[RTD1319D_CRT_CLK_DET_PLL_DCSB] = &__clk_regmap_clkdet_hw(&clk_det_pll_dcsb),
++		[RTD1319D_CRT_CLK_DET_PLL_ACPU] = &__clk_regmap_clkdet_hw(&clk_det_pll_acpu),
++		[RTD1319D_CRT_CLK_DET_PLL_DDSA] = &__clk_regmap_clkdet_hw(&clk_det_pll_ddsa),
++		[RTD1319D_CRT_CLK_DET_PLL_GPU] = &__clk_regmap_clkdet_hw(&clk_det_pll_gpu),
++		[RTD1319D_CRT_CLK_DET_PLL_VE1] = &__clk_regmap_clkdet_hw(&clk_det_pll_ve1),
++		[RTD1319D_CRT_CLK_DET_PLL_VE2] = &__clk_regmap_clkdet_hw(&clk_det_pll_ve2),
++		[RTD1319D_CRT_CLK_DET_PLL_HIFI] = &__clk_regmap_clkdet_hw(&clk_det_pll_hifi),
++		[RTD1319D_CRT_CLK_MAX] = NULL,
++	},
++};
++
++static const struct rtk_clk_desc rtd1315e_cc_desc = {
++	.clk_data = &rtd1315e_cc_hw_data,
++	.clks = rtd1319d_cc_regmap_clks,
++	.num_clks = ARRAY_SIZE(rtd1319d_cc_regmap_clks),
++	.reset_banks = rtd1319d_cc_reset_banks,
++	.num_reset_banks = ARRAY_SIZE(rtd1319d_cc_reset_banks),
++};
++
++static int rtd1319d_cc_probe(struct platform_device *pdev)
++{
++	const struct rtk_clk_desc *desc;
++
++	desc = of_device_get_match_data(&pdev->dev);
++	if (!desc)
++		return -EINVAL;
++
++	return rtk_clk_probe(pdev, desc);
++}
++
++static const struct of_device_id rtd1319d_cc_match[] = {
++	{ .compatible = "realtek,rtd1319d-crt-clk", .data = &rtd1319d_cc_desc,},
++	{ .compatible = "realtek,rtd1319d-crt-clk-n", .data = &rtd1319d_cc_desc,},
++	{ .compatible = "realtek,rtd1315e-crt-clk", .data = &rtd1315e_cc_desc,},
++	{ .compatible = "realtek,rtd1315e-crt-clk-n", .data = &rtd1315e_cc_desc,},
++	{ /* sentinel */ }
++};
++
++static struct platform_driver rtd1319d_cc_driver = {
++	.probe = rtd1319d_cc_probe,
++	.driver = {
++		.name = "rtk-rtd1319d-crt-clk",
++		.of_match_table = rtd1319d_cc_match,
++	},
++};
++
++static int __init rtd1319d_cc_init(void)
++{
++	return platform_driver_register(&rtd1319d_cc_driver);
++}
++subsys_initcall(rtd1319d_cc_init);
++
++MODULE_DESCRIPTION("Reatek RTD1319D CRT Controller Driver");
++MODULE_AUTHOR("Cheng-Yu Lee <cylee12@realtek.com>");
++MODULE_LICENSE("GPL v2");
+diff --git a/drivers/clk/realtek/clk-rtd1319d-ic.c b/drivers/clk/realtek/clk-rtd1319d-ic.c
+new file mode 100644
+index 0000000..a0124ee
+--- /dev/null
++++ b/drivers/clk/realtek/clk-rtd1319d-ic.c
+@@ -0,0 +1,253 @@
++// SPDX-License-Identifier: GPL-2.0-only
++/*
++ * Copyright (C) 2022 Realtek Semiconductor Corporation
++ * Author: Cheng-Yu Lee <cylee12@realtek.com>
++ */
++
++#include <linux/clk-provider.h>
++#include <linux/clk.h>
++#include <linux/mfd/syscon.h>
++#include <linux/module.h>
++#include <linux/of_device.h>
++#include <linux/platform_device.h>
++#include <dt-bindings/clock/rtd1319d-clk.h>
++#include "common.h"
++
++static struct clk_dco_data clk_dco = {
++	.clkr.hw.init = CLK_HW_INIT_NO_PARENT("clk_dco", &clk_dco_ops, 0),
++	.pll_etn_osc = &clk_dco.clkr,
++};
++
++static struct clk_regmap rtd1315e_pll_etn_osc;
++
++static struct clk_dco_data rtd1315e_clk_dco = {
++	.clkr.hw.init = CLK_HW_INIT_NO_PARENT("clk_dco", &clk_dco_ops, 0),
++	.pll_etn_osc = &rtd1315e_pll_etn_osc,
++	.loc = 1,
++};
++
++static struct clk_regmap_gate clk_en_lsadc = {
++	.clkr.hw.init = CLK_HW_INIT_NO_PARENT("clk_en_lsadc", &rtk_clk_regmap_gate_ops, 0),
++	.gate_ofs = 0x8c,
++	.bit_idx = 0,
++};
++
++static struct clk_regmap_gate clk_en_iso_gspi = {
++	.clkr.hw.init = CLK_HW_INIT_NO_PARENT("clk_en_iso_gspi", &rtk_clk_regmap_gate_ops, 0),
++	.gate_ofs = 0x8c,
++	.bit_idx = 1,
++};
++
++static struct clk_regmap_gate clk_en_misc_cec0 = {
++	.clkr.hw.init = CLK_HW_INIT("clk_en_misc_cec0", "clk_en_misc", &rtk_clk_regmap_gate_ops, 0),
++	.gate_ofs = 0x8c,
++	.bit_idx = 2,
++};
++
++static struct clk_regmap_gate clk_en_cbusrx_sys = {
++	.clkr.hw.init = CLK_HW_INIT_NO_PARENT("clk_en_cbusrx_sys", &rtk_clk_regmap_gate_ops, 0),
++	.gate_ofs = 0x8c,
++	.bit_idx = 3,
++};
++
++static struct clk_regmap_gate clk_en_cbustx_sys = {
++	.clkr.hw.init = CLK_HW_INIT_NO_PARENT("clk_en_cbustx_sys", &rtk_clk_regmap_gate_ops, 0),
++	.gate_ofs = 0x8c,
++	.bit_idx = 4,
++};
++
++static struct clk_regmap_gate clk_en_cbus_sys = {
++	.clkr.hw.init = CLK_HW_INIT_NO_PARENT("clk_en_cbus_sys", &rtk_clk_regmap_gate_ops, 0),
++	.gate_ofs = 0x8c,
++	.bit_idx = 5,
++};
++
++static struct clk_regmap_gate clk_en_cbus_osc = {
++	.clkr.hw.init = CLK_HW_INIT_NO_PARENT("clk_en_cbus_osc", &rtk_clk_regmap_gate_ops, 0),
++	.gate_ofs = 0x8c,
++	.bit_idx = 6,
++};
++
++static struct clk_regmap_gate clk_en_misc_ir = {
++	.clkr.hw.init = CLK_HW_INIT("clk_en_misc_ir", "clk_en_misc", &rtk_clk_regmap_gate_ops, CLK_IS_CRITICAL),
++	.gate_ofs = 0x8c,
++	.bit_idx = 7,
++};
++
++static struct clk_regmap_gate clk_en_i2c0 = {
++	.clkr.hw.init = CLK_HW_INIT_NO_PARENT("clk_en_i2c0", &rtk_clk_regmap_gate_ops, 0),
++	.gate_ofs = 0x8c,
++	.bit_idx = 9,
++};
++
++static struct clk_regmap_gate clk_en_i2c1 = {
++	.clkr.hw.init = CLK_HW_INIT_NO_PARENT("clk_en_i2c1", &rtk_clk_regmap_gate_ops, 0),
++	.gate_ofs = 0x8c,
++	.bit_idx = 10,
++};
++
++static struct clk_regmap_gate clk_en_etn_250m = {
++	.clkr.hw.init = CLK_HW_INIT_NO_PARENT("clk_en_etn_250m", &rtk_clk_regmap_gate_ops, 0),
++	.gate_ofs = 0x8c,
++	.bit_idx = 11,
++};
++
++static struct clk_regmap_gate clk_en_etn_sys = {
++	.clkr.hw.init = CLK_HW_INIT_NO_PARENT("clk_en_etn_sys", &rtk_clk_regmap_gate_ops, 0),
++	.gate_ofs = 0x8c,
++	.bit_idx = 12,
++};
++
++static struct clk_regmap_gate clk_en_usb_drd = {
++	.clkr.hw.init = CLK_HW_INIT_NO_PARENT("clk_en_usb_drd", &rtk_clk_regmap_gate_ops, 0),
++	.gate_ofs = 0x8c,
++	.bit_idx = 13,
++};
++
++static struct clk_regmap_gate clk_en_usb_host = {
++	.clkr.hw.init = CLK_HW_INIT_NO_PARENT("clk_en_usb_host", &rtk_clk_regmap_gate_ops, 0),
++	.gate_ofs = 0x8c,
++	.bit_idx = 14,
++};
++
++static struct clk_regmap_gate clk_en_usb_u3_host = {
++	.clkr.hw.init = CLK_HW_INIT_NO_PARENT("clk_en_usb_u3_host", &rtk_clk_regmap_gate_ops, 0),
++	.gate_ofs = 0x8c,
++	.bit_idx = 15,
++};
++
++static struct clk_regmap_gate clk_en_usb = {
++	.clkr.hw.init = CLK_HW_INIT_NO_PARENT("clk_en_usb", &rtk_clk_regmap_gate_ops, 0),
++	.gate_ofs = 0x8c,
++	.bit_idx = 16,
++};
++
++static struct clk_regmap_gate clk_en_vtc = {
++	.clkr.hw.init = CLK_HW_INIT_NO_PARENT("clk_en_vtc", &rtk_clk_regmap_gate_ops, 0),
++	.gate_ofs = 0x8c,
++	.bit_idx = 17,
++};
++
++static struct clk_regmap_gate clk_en_misc_vfd = {
++	.clkr.hw.init = CLK_HW_INIT("clk_en_misc_vfd", "clk_en_misc", &rtk_clk_regmap_gate_ops, 0),
++	.gate_ofs = 0x8c,
++	.bit_idx = 18,
++};
++
++static struct clk_regmap *rtd1319d_clk_regmap_list[] = {
++	&clk_en_lsadc.clkr,
++	&clk_en_iso_gspi.clkr,
++	&clk_en_misc_cec0.clkr,
++	&clk_en_cbusrx_sys.clkr,
++	&clk_en_cbustx_sys.clkr,
++	&clk_en_cbus_sys.clkr,
++	&clk_en_cbus_osc.clkr,
++	&clk_en_misc_ir.clkr,
++	&clk_en_i2c0.clkr,
++	&clk_en_i2c1.clkr,
++	&clk_en_etn_250m.clkr,
++	&clk_en_etn_sys.clkr,
++	&clk_en_usb_drd.clkr,
++	&clk_en_usb_host.clkr,
++	&clk_en_usb_u3_host.clkr,
++	&clk_en_usb.clkr,
++	&clk_en_vtc.clkr,
++	&clk_en_misc_vfd.clkr,
++	&clk_dco.clkr,
++	&rtd1315e_pll_etn_osc, /* only setup clk_regmap */
++};
++
++static struct clk_hw_onecell_data rtd1319d_iso_clk_data = {
++	.num = RTD1319D_ISO_CLK_MAX,
++	.hws = {
++		[RTD1319D_ISO_CLK_EN_LSADC] = &__clk_regmap_gate_hw(&clk_en_lsadc),
++		[RTD1319D_ISO_CLK_EN_ISO_GSPI] = &__clk_regmap_gate_hw(&clk_en_iso_gspi),
++		[RTD1319D_ISO_CLK_EN_MISC_CEC0] = &__clk_regmap_gate_hw(&clk_en_misc_cec0),
++		[RTD1319D_ISO_CLK_EN_CBUSRX_SYS] = &__clk_regmap_gate_hw(&clk_en_cbusrx_sys),
++		[RTD1319D_ISO_CLK_EN_CBUSTX_SYS] = &__clk_regmap_gate_hw(&clk_en_cbustx_sys),
++		[RTD1319D_ISO_CLK_EN_CBUS_SYS] = &__clk_regmap_gate_hw(&clk_en_cbus_sys),
++		[RTD1319D_ISO_CLK_EN_CBUS_OSC] = &__clk_regmap_gate_hw(&clk_en_cbus_osc),
++		[RTD1319D_ISO_CLK_EN_MISC_IR] = &__clk_regmap_gate_hw(&clk_en_misc_ir),
++		[RTD1319D_ISO_CLK_EN_I2C0] = &__clk_regmap_gate_hw(&clk_en_i2c0),
++		[RTD1319D_ISO_CLK_EN_I2C1] = &__clk_regmap_gate_hw(&clk_en_i2c1),
++		[RTD1319D_ISO_CLK_EN_ETN_250M] = &__clk_regmap_gate_hw(&clk_en_etn_250m),
++		[RTD1319D_ISO_CLK_EN_ETN_SYS] = &__clk_regmap_gate_hw(&clk_en_etn_sys),
++		[RTD1319D_ISO_CLK_EN_USB_DRD] = &__clk_regmap_gate_hw(&clk_en_usb_drd),
++		[RTD1319D_ISO_CLK_EN_USB_HOST] = &__clk_regmap_gate_hw(&clk_en_usb_host),
++		[RTD1319D_ISO_CLK_EN_USB_U3_HOST] = &__clk_regmap_gate_hw(&clk_en_usb_u3_host),
++		[RTD1319D_ISO_CLK_EN_USB] = &__clk_regmap_gate_hw(&clk_en_usb),
++		[RTD1319D_ISO_CLK_EN_VTC] = &__clk_regmap_gate_hw(&clk_en_vtc),
++		[RTD1319D_ISO_CLK_EN_MISC_VFD] = &__clk_regmap_gate_hw(&clk_en_misc_vfd),
++		[RTD1319D_ISO_CLK_DCO] = &__clk_dco_hw(&clk_dco),
++		[RTD1319D_ISO_CLK_MAX] = NULL,
++	},
++};
++
++static struct rtk_reset_bank rtd1319d_iso_reset_banks[] = {
++	{ .ofs = 0x88, },
++};
++
++static const struct rtk_clk_desc rtd1319d_iso_desc = {
++	.clk_data        = &rtd1319d_iso_clk_data,
++	.clks            = rtd1319d_clk_regmap_list,
++	.num_clks        = ARRAY_SIZE(rtd1319d_clk_regmap_list),
++	.reset_banks     = rtd1319d_iso_reset_banks,
++	.num_reset_banks = ARRAY_SIZE(rtd1319d_iso_reset_banks),
++};
++
++static struct clk_hw_onecell_data rtd1315e_isosys_clk_data = {
++	.num = 1,
++	.hws = {
++		[0] = &__clk_dco_hw(&rtd1315e_clk_dco),
++	},
++};
++
++static struct clk_regmap *rtd1315e_isosys_clk_regmap_list[] = {
++	&rtd1315e_clk_dco.clkr,
++};
++
++static const struct rtk_clk_desc rtd1315e_isosys_desc = {
++	.clk_data = &rtd1315e_isosys_clk_data,
++	.clks     = rtd1315e_isosys_clk_regmap_list,
++	.num_clks = ARRAY_SIZE(rtd1315e_isosys_clk_regmap_list),
++};
++
++static int rtd1319d_iso_probe(struct platform_device *pdev)
++{
++	const struct rtk_clk_desc *desc;
++
++	desc = of_device_get_match_data(&pdev->dev);
++	if (!desc)
++		return -EINVAL;
++
++	/* clk_dco is located in isosys */
++	if (of_device_is_compatible(pdev->dev.of_node, "realtek,rtd1315e-iso-clk"))
++		rtd1319d_iso_clk_data.hws[RTD1319D_ISO_CLK_DCO] = NULL;
++
++	return rtk_clk_probe(pdev, desc);
++}
++
++static const struct of_device_id rtd1319d_iso_match[] = {
++	{ .compatible = "realtek,rtd1319d-iso-clk", .data = &rtd1319d_iso_desc, },
++	{ .compatible = "realtek,rtd1315e-iso-clk", .data = &rtd1319d_iso_desc, },
++	{ .compatible = "realtek,rtd1315e-isosys-clk", .data = &rtd1315e_isosys_desc, },
++	{ /* sentinel */ }
++};
++
++static struct platform_driver rtd1319d_iso_driver = {
++	.probe = rtd1319d_iso_probe,
++	.driver = {
++		.name = "rtk-rtd1319d-iso-clk",
++		.of_match_table = rtd1319d_iso_match,
++	},
++};
++
++static int __init rtd1319d_iso_init(void)
++{
++	return platform_driver_register(&rtd1319d_iso_driver);
++}
++subsys_initcall(rtd1319d_iso_init);
++
++MODULE_DESCRIPTION("Realtek RTD1319D ISO Controller Driver");
++MODULE_AUTHOR("Cheng-Yu Lee <cylee12@realtek.com>");
++MODULE_LICENSE("GPL v2");
+diff --git a/drivers/clk/realtek/common.c b/drivers/clk/realtek/common.c
+new file mode 100644
+index 0000000..a88986e
+--- /dev/null
++++ b/drivers/clk/realtek/common.c
+@@ -0,0 +1,134 @@
++// SPDX-License-Identifier: GPL-2.0-only
++/*
++ * Copyright (C) 2019 Realtek Semiconductor Corporation
++ * Author: Cheng-Yu Lee <cylee12@realtek.com>
++ */
++
++#include <linux/clk.h>
++#include <linux/clk-provider.h>
++#include <linux/device.h>
++#include <linux/init.h>
++#include <linux/slab.h>
++#include <linux/pm.h>
++#include <linux/module.h>
++#include <linux/mfd/syscon.h>
++#include <linux/hwspinlock.h>
++#include <linux/platform_device.h>
++#include "common.h"
++
++MODULE_LICENSE("GPL v2");
++
++void clk_regmap_write(struct clk_regmap *clkr, u32 ofs, u32 val)
++{
++	pr_debug("%s: ofs=%03x, val=%08x\n", __func__, ofs, val);
++
++	regmap_write(clkr->regmap, ofs, val);
++}
++EXPORT_SYMBOL_GPL(clk_regmap_write);
++
++u32 clk_regmap_read(struct clk_regmap *clkr, u32 ofs)
++{
++	u32 val = 0;
++
++	regmap_read(clkr->regmap, ofs, &val);
++	pr_debug("%s: ofs=%03x, val=%08x\n", __func__, ofs, val);
++	return val;
++}
++EXPORT_SYMBOL_GPL(clk_regmap_read);
++
++void clk_regmap_update_bits(struct clk_regmap *clkr, u32 ofs, u32 mask, u32 val)
++{
++	pr_debug("%s: ofs=%03x, mask=%08x, val=%08x\n", __func__, ofs, mask, val);
++
++	regmap_update_bits(clkr->regmap, ofs, mask, val);
++}
++EXPORT_SYMBOL_GPL(clk_regmap_update_bits);
++
++struct rtk_clk_drvdata {
++	const struct rtk_clk_desc *desc;
++	void __iomem *base;
++	struct regmap *regmap;
++};
++
++static const struct regmap_config default_regmap_config = {
++	.reg_bits       = 32,
++	.reg_stride     = 4,
++	.val_bits       = 32,
++	.fast_io        = true,
++	.max_register   = 0xffc,
++};
++
++static int rtk_clk_setup_map(struct platform_device *pdev, struct rtk_clk_drvdata *data)
++{
++	struct device *dev = &pdev->dev;
++	struct regmap_config config = default_regmap_config;
++	struct resource *res;
++	int ret;
++
++	res = platform_get_resource(pdev, IORESOURCE_MEM, 0);
++	if (!res)
++		return -EINVAL;
++
++	data->base = devm_ioremap(dev, res->start, resource_size(res));
++	if (!data->base)
++		return -ENOMEM;
++
++	ret = of_hwspin_lock_get_id(dev->of_node, 0);
++	if (ret >= 0) {
++		config.use_hwlock = true;
++		config.hwlock_id = ret;
++		config.hwlock_mode = HWLOCK_IRQSTATE;
++	} else if (ret == -EPROBE_DEFER) {
++		return ret;
++	} else if (ret != -ENOENT) {
++		pr_err("Failed to retrieve valid hwlock: %d\n", ret);
++		return ret;
++	}
++
++	config.max_register = resource_size(res) - 4;
++	data->regmap = devm_regmap_init_mmio(dev, data->base, &config);
++	return PTR_ERR_OR_ZERO(data->regmap);
++}
++
++int rtk_clk_probe(struct platform_device *pdev, const struct rtk_clk_desc *desc)
++{
++	int i;
++	struct device *dev = &pdev->dev;
++	int ret;
++	struct rtk_reset_initdata reset_initdata = {0};
++	struct rtk_clk_drvdata *data;
++
++	data = devm_kzalloc(dev, sizeof(*data), GFP_KERNEL);
++	if (!data)
++		return -ENOMEM;
++
++	data->desc = desc;
++	ret = rtk_clk_setup_map(pdev, data);
++	if (ret)
++		return ret;
++
++	for (i = 0; i < desc->num_clks; i++)
++		desc->clks[i]->regmap = data->regmap;
++
++	for (i = 0; i < desc->clk_data->num; i++) {
++		struct clk_hw *hw = desc->clk_data->hws[i];
++		if (!hw)
++			continue;
++		ret = devm_clk_hw_register(dev, hw);
++		if (ret)
++			dev_warn(dev, "failed to register hw of clk%d: %d\n", i, ret);
++	}
++
++	ret = devm_of_clk_add_hw_provider(dev, of_clk_hw_onecell_get, desc->clk_data);
++	if (ret)
++		return ret;
++
++	if (!desc->num_reset_banks)
++		return 0;
++
++	reset_initdata.regmap = data->regmap;
++	reset_initdata.num_banks = desc->num_reset_banks;
++	reset_initdata.banks = desc->reset_banks;
++	return rtk_reset_controller_add(dev, &reset_initdata);
++}
++EXPORT_SYMBOL_GPL(rtk_clk_probe);
+diff --git a/drivers/clk/realtek/common.h b/drivers/clk/realtek/common.h
+new file mode 100644
+index 0000000..c5b0861
+--- /dev/null
++++ b/drivers/clk/realtek/common.h
+@@ -0,0 +1,67 @@
++/* SPDX-License-Identifier: GPL-2.0-only */
++/*
++ * Copyright (C) 2016-2019 Realtek Semiconductor Corporation
++ * Author: Cheng-Yu Lee <cylee12@realtek.com>
++ */
++
++#ifndef __CLK_REALTEK_COMMON_H
++#define __CLK_REALTEK_COMMON_H
++
++#include <linux/bitops.h>
++#include <linux/clk-provider.h>
++#include <linux/device.h>
++#include <linux/io.h>
++#include <linux/of.h>
++#include <linux/regmap.h>
++#include <linux/hwspinlock.h>
++#include "clk-regmap.h"
++#include "clk-regmap-gate.h"
++#include "clk-regmap-mux.h"
++#include "clk-pll.h"
++#include "clk-regmap-clkdet.h"
++#include "clk-dco.h"
++#include "reset.h"
++
++struct device;
++struct platform_device;
++
++/* ofs check */
++#define CLK_OFS_INVALID                 (-1)
++#define CLK_OFS_IS_VALID(_ofs)          ((_ofs) != CLK_OFS_INVALID)
++
++struct freq_table {
++	u32 val;
++	unsigned long rate;
++};
++
++#define FREQ_TABLE_END                  { .rate = 0 }
++#define IS_FREQ_TABLE_END(_f)           ((_f)->rate == 0)
++
++struct div_table {
++	unsigned long rate;
++	u32 div;
++	u32 val;
++};
++
++#define DIV_TABLE_END                   { .rate = 0 }
++#define IS_DIV_TABLE_END(_d)            ((_d)->rate == 0)
++
++const struct freq_table *ftbl_find_by_rate(const struct freq_table *ftbl,
++					   unsigned long rate);
++const struct freq_table *ftbl_find_by_val_with_mask(const struct freq_table *ftbl,
++						    u32 mask, u32 value);
++const struct div_table *dtbl_find_by_rate(const struct div_table *dtbl, unsigned long rate);
++const struct div_table *dtbl_find_by_val(const struct div_table *dtbl, u32 val);
++
++struct rtk_clk_desc {
++	struct clk_hw_onecell_data *clk_data;
++	struct clk_regmap **clks;
++	size_t num_clks;
++	struct rtk_reset_bank *reset_banks;
++	size_t num_reset_banks;
++};
++
++int rtk_clk_probe(struct platform_device *pdev, const struct rtk_clk_desc *desc);
++
++#endif /* __CLK_REALTEK_COMMON_H */
++
+diff --git a/drivers/clk/realtek/freq_table.c b/drivers/clk/realtek/freq_table.c
+new file mode 100644
+index 0000000..ec22ae5
+--- /dev/null
++++ b/drivers/clk/realtek/freq_table.c
+@@ -0,0 +1,54 @@
++#include "common.h"
++
++const struct freq_table *ftbl_find_by_rate(const struct freq_table *ftbl,
++					   unsigned long rate)
++{
++	unsigned long best_rate = 0;
++	const struct freq_table *best = NULL;
++
++	for ( ; !IS_FREQ_TABLE_END(ftbl); ftbl++) {
++		if (ftbl->rate == rate)
++			return ftbl;
++
++		if (ftbl->rate > rate)
++			continue;
++
++		if ((rate - best_rate) > (rate - ftbl->rate)) {
++			best_rate = ftbl->rate;
++			best = ftbl;
++		}
++	}
++
++	return best;
++}
++
++const struct freq_table *ftbl_find_by_val_with_mask(const struct freq_table *ftbl,
++						    u32 mask, u32 value)
++{
++	while (!IS_FREQ_TABLE_END(ftbl)) {
++		if ((ftbl->val & mask) == (value & mask))
++			return ftbl;
++		ftbl++;
++	}
++	return NULL;
++};
++
++const struct div_table *dtbl_find_by_rate(const struct div_table *dtbl, unsigned long rate)
++{
++	while (!IS_DIV_TABLE_END(dtbl)) {
++		if (rate >= dtbl->rate)
++			return dtbl;
++		dtbl++;
++	}
++	return NULL;
++}
++
++const struct div_table *dtbl_find_by_val(const struct div_table *dtbl, u32 val)
++{
++	while (!IS_DIV_TABLE_END(dtbl)) {
++		if (val == dtbl->val)
++			return dtbl;
++		dtbl++;
++	}
++	return NULL;
++}
+diff --git a/drivers/clk/realtek/of-conf.c b/drivers/clk/realtek/of-conf.c
+new file mode 100644
+index 0000000..92f52be
+--- /dev/null
++++ b/drivers/clk/realtek/of-conf.c
+@@ -0,0 +1,17 @@
++// SPDX-License-Identifier: GPL-2.0-only
++#define pr_fmt(fmt) "rtk-clk-of: " fmt
++#include <linux/regmap.h>
++#include <linux/of.h>
++
++static void pll_gpu_use_low_freq_mode(struct regmap *regmap)
++{
++	pr_info("%s\n", __func__);
++	regmap_update_bits(regmap, 0x1c0, 0x01C00000, 0x00400000);
++}
++
++void of_rtk_clk_setup_crt(struct device_node *np, struct regmap *regmap)
++{
++	if (of_find_property(np, "pll-gpu,use-low-freq-mode", NULL))
++		pll_gpu_use_low_freq_mode(regmap);
++}
++EXPORT_SYMBOL_GPL(of_rtk_clk_setup_crt);
+diff --git a/drivers/clk/realtek/of-conf.h b/drivers/clk/realtek/of-conf.h
+new file mode 100644
+index 0000000..0bf4559
+--- /dev/null
++++ b/drivers/clk/realtek/of-conf.h
+@@ -0,0 +1,9 @@
++#ifndef __REALTEK_CLK_OF_CONF_H
++#define __REALTEK_CLK_OF_CONF_H
++
++struct device_node;
++struct regmap;
++
++void of_rtk_clk_setup_crt(struct device_node *np, struct regmap *regmap);
++
++#endif
+diff --git a/drivers/clk/realtek/reset.c b/drivers/clk/realtek/reset.c
+new file mode 100644
+index 0000000..78608ce
+--- /dev/null
++++ b/drivers/clk/realtek/reset.c
+@@ -0,0 +1,132 @@
++// SPDX-License-Identifier: GPL-2.0-only
++/*
++ * Copyright (C) 2019 Realtek Semiconductor Corporation
++ */
++
++#include <linux/of.h>
++#include <linux/device.h>
++#include <linux/regmap.h>
++#include <linux/reset-controller.h>
++#include <linux/slab.h>
++#include "reset.h"
++
++#define RTK_RESET_MAGIC (0x20)
++
++#define RTK_RESET_HWLOCK_TIMEOUT_MS (2)
++
++static int rtk_reset_update_bits(struct rtk_reset_data *data,
++		u32 offset, u32 mask, u32 val)
++{
++	int ret;
++
++	ret = regmap_update_bits(data->regmap, offset, mask, val);
++	return ret;
++}
++
++static int rtk_reset_read(struct rtk_reset_data *data,
++		u32 offset, u32 *val)
++{
++	int ret;
++
++	ret = regmap_read(data->regmap, offset, val);
++	return ret;
++}
++
++static int rtk_reset_assert(struct reset_controller_dev *rcdev,
++			    unsigned long idx)
++{
++	struct rtk_reset_data *data = to_rtk_reset_controller(rcdev);
++	struct rtk_reset_bank *bank = rtk_reset_get_bank(data, idx);
++	u32 id   = rtk_reset_get_id(data, idx);
++	u32 mask = bank->write_en ? (0x3 << id) : BIT(id);
++	u32 val  = bank->write_en ? (0x2 << id) : 0;
++
++	dev_dbg(data->dev, "%s: idx=%lx\n", __func__, idx);
++
++	return rtk_reset_update_bits(data, bank->ofs, mask, val);
++}
++
++static int rtk_reset_deassert(struct reset_controller_dev *rcdev,
++			      unsigned long idx)
++{
++	struct rtk_reset_data *data = to_rtk_reset_controller(rcdev);
++	struct rtk_reset_bank *bank = rtk_reset_get_bank(data, idx);
++	u32 id   = rtk_reset_get_id(data, idx);
++	u32 mask = bank->write_en ? (0x3 << id) : BIT(id);
++	u32 val  = mask;
++
++	dev_dbg(data->dev, "%s: idx=%lx\n", __func__, idx);
++
++	return rtk_reset_update_bits(data, bank->ofs, mask, val);
++}
++
++static int rtk_reset_reset(struct reset_controller_dev *rcdev,
++			   unsigned long idx)
++{
++	struct rtk_reset_data *data = to_rtk_reset_controller(rcdev);
++	int ret;
++
++	dev_dbg(data->dev, "%s: idx=%lx\n", __func__, idx);
++
++	ret = rtk_reset_assert(rcdev, idx);
++	if (ret)
++		return ret;
++
++	return rtk_reset_deassert(rcdev, idx);
++}
++
++static int rtk_reset_status(struct reset_controller_dev *rcdev,
++			    unsigned long idx)
++{
++	struct rtk_reset_data *data = to_rtk_reset_controller(rcdev);
++	struct rtk_reset_bank *bank = &data->banks[idx >> 8];
++	u32 id = idx & 0xff;
++	u32 val;
++
++	rtk_reset_read(data, bank->ofs, &val);
++	return !((val >> id) & 1);
++}
++
++static struct reset_control_ops rtk_reset_ops = {
++	.assert   = rtk_reset_assert,
++	.deassert = rtk_reset_deassert,
++	.reset    = rtk_reset_reset,
++	.status   = rtk_reset_status,
++};
++
++static int rtk_of_reset_xlate(struct reset_controller_dev *rcdev,
++			      const struct of_phandle_args *reset_spec)
++{
++	int val;
++
++	val = reset_spec->args[0];
++	if (val >= rcdev->nr_resets)
++		return -EINVAL;
++
++	return val;
++}
++
++int rtk_reset_controller_add(struct device *dev,
++			     struct rtk_reset_initdata *initdata)
++{
++	struct rtk_reset_data *data;
++
++	data = devm_kzalloc(dev, sizeof(*data), GFP_KERNEL);
++	if (!data)
++		return -ENOMEM;
++
++	data->dev       = dev;
++	data->num_banks = initdata->num_banks;
++	data->banks     = initdata->banks;
++	data->regmap    = initdata->regmap;
++
++	data->rcdev.owner     = THIS_MODULE;
++	data->rcdev.ops       = &rtk_reset_ops;
++	data->rcdev.of_node   = dev->of_node;
++	data->rcdev.nr_resets = initdata->num_banks * 0x100;
++	data->rcdev.of_xlate  = rtk_of_reset_xlate;
++	data->rcdev.of_reset_n_cells = 1;
++
++	return devm_reset_controller_register(dev, &data->rcdev);
++}
++EXPORT_SYMBOL_GPL(rtk_reset_controller_add);
+diff --git a/drivers/clk/realtek/reset.h b/drivers/clk/realtek/reset.h
+new file mode 100644
+index 0000000..db753b8
+--- /dev/null
++++ b/drivers/clk/realtek/reset.h
+@@ -0,0 +1,58 @@
++/* SPDX-License-Identifier: GPL-2.0-only */
++/*
++ * Copyright (C) 2019 Realtek Semiconductor Corporation
++ * Author: Cheng-Yu Lee <cylee12@realtek.com>
++ */
++
++#ifndef __CLK_REALTEK_RESET_H
++#define __CLK_REALTEK_RESET_H
++
++#include <linux/reset-controller.h>
++#include <linux/hwspinlock.h>
++
++struct rtk_reset_bank {
++	u32 ofs;
++	u32 write_en;
++};
++
++struct device;
++
++struct rtk_reset_data {
++	struct device *dev;
++	struct reset_controller_dev rcdev;
++	struct rtk_reset_bank *banks;
++	u32 num_banks;
++	struct regmap *regmap;
++};
++
++#define to_rtk_reset_controller(r) \
++		container_of(r, struct rtk_reset_data, rcdev)
++
++#define RTK_RESET_BANK_SHIFT       8
++#define RTK_RESET_ID_MASK          0xff
++
++static inline
++struct rtk_reset_bank *rtk_reset_get_bank(struct rtk_reset_data *data,
++					  unsigned long idx)
++{
++	int bank_id = idx >> RTK_RESET_BANK_SHIFT;
++
++	return &data->banks[bank_id];
++}
++
++static inline
++int rtk_reset_get_id(struct rtk_reset_data *data, unsigned long idx)
++{
++	return idx & RTK_RESET_ID_MASK;
++}
++
++struct rtk_reset_initdata {
++	struct rtk_reset_bank *banks;
++	u32 num_banks;
++	struct regmap *regmap;
++};
++
++int rtk_reset_controller_add(struct device *dev,
++			     struct rtk_reset_initdata *initdata);
++
++#endif /* __CLK_REALTEK_RESET_H */
+diff --git a/include/dt-bindings/clock/rtd1319d-clk.h b/include/dt-bindings/clock/rtd1319d-clk.h
+new file mode 100644
+index 0000000..236d173
+--- /dev/null
++++ b/include/dt-bindings/clock/rtd1319d-clk.h
+@@ -0,0 +1,154 @@
++/* SPDX-License-Identifier: GPL-2.0-only */
++#ifndef __DT_BINDINGS_RTK_CLOCK_RTD1319D_H
++#define __DT_BINDINGS_RTK_CLOCK_RTD1319D_H
++
++#define RTD1319D_CRT_CLK_EN_MISC            0
++#define RTD1319D_CRT_CLK_EN_PCIE0           1
++#define RTD1319D_CRT_CLK_EN_DIP             2
++#define RTD1319D_CRT_CLK_EN_GSPI            3
++#define RTD1319D_CRT_CLK_EN_PCR             4
++#define RTD1319D_CRT_CLK_EN_ISO_MISC        5
++#define RTD1319D_CRT_CLK_EN_SDS             6
++#define RTD1319D_CRT_CLK_EN_HDMI            7
++#define RTD1319D_CRT_CLK_EN_AIO             8
++#define RTD1319D_CRT_CLK_EN_GPU             9
++#define RTD1319D_CRT_CLK_EN_VE1             10
++#define RTD1319D_CRT_CLK_EN_VE2             11
++#define RTD1319D_CRT_CLK_EN_TVE             12
++#define RTD1319D_CRT_CLK_EN_VO              13
++#define RTD1319D_CRT_CLK_EN_LSADC           14
++#define RTD1319D_CRT_CLK_EN_SE              15
++
++#define RTD1319D_CRT_CLK_EN_DCU             16
++#define RTD1319D_CRT_CLK_EN_CP              17
++#define RTD1319D_CRT_CLK_EN_MD              18
++#define RTD1319D_CRT_CLK_EN_TP              19
++#define RTD1319D_CRT_CLK_EN_RCIC            20
++#define RTD1319D_CRT_CLK_EN_NF              21
++#define RTD1319D_CRT_CLK_EN_EMMC            22
++#define RTD1319D_CRT_CLK_EN_SD              23
++#define RTD1319D_CRT_CLK_EN_SDIO_IP         24
++#define RTD1319D_CRT_CLK_EN_MIPI            25
++#define RTD1319D_CRT_CLK_EN_EMMC_IP         26
++#define RTD1319D_CRT_CLK_EN_SDIO            27
++#define RTD1319D_CRT_CLK_EN_SD_IP           28
++#define RTD1319D_CRT_CLK_EN_CABLERX         29
++#define RTD1319D_CRT_CLK_EN_TPB             30
++#define RTD1319D_CRT_CLK_EN_MISC_SC1        31
++
++#define RTD1319D_CRT_CLK_EN_MISC_I2C_3      32
++#define RTD1319D_CRT_CLK_EN_SCPU            33
++#define RTD1319D_CRT_CLK_EN_JPEG            34
++#define RTD1319D_CRT_CLK_EN_ACPU            35
++#define RTD1319D_CRT_CLK_EN_AE              36
++#define RTD1319D_CRT_CLK_EN_MISC_SC0        37
++#define RTD1319D_CRT_CLK_EN_AIO_AU_CODEC    38
++#define RTD1319D_CRT_CLK_EN_AIO_MOD         39
++#define RTD1319D_CRT_CLK_EN_AIO_DA          40
++#define RTD1319D_CRT_CLK_EN_AIO_HDMI        41
++#define RTD1319D_CRT_CLK_EN_AIO_SPDIF       42
++#define RTD1319D_CRT_CLK_EN_AIO_I2S         43
++#define RTD1319D_CRT_CLK_EN_AIO_MCLK        44
++#define RTD1319D_CRT_CLK_EN_HDMIRX          45
++#define RTD1319D_CRT_CLK_EN_HSE             46
++#define RTD1319D_CRT_CLK_EN_UR2             47
++
++#define RTD1319D_CRT_CLK_EN_UR1             48
++#define RTD1319D_CRT_CLK_EN_FAN             49
++#define RTD1319D_CRT_CLK_EN_DCPHY_0         50
++#define RTD1319D_CRT_CLK_EN_DCPHY_1         51
++#define RTD1319D_CRT_CLK_EN_SATA_WRAP_SYS   52
++#define RTD1319D_CRT_CLK_EN_SATA_WRAP_SYSH  53
++#define RTD1319D_CRT_CLK_EN_SATA_MAC_SYSH   54
++#define RTD1319D_CRT_CLK_EN_R2RDSC          55
++#define RTD1319D_CRT_CLK_EN_TPC             56
++#define RTD1319D_CRT_CLK_EN_PCIE1           57
++#define RTD1319D_CRT_CLK_EN_MISC_I2C_4      58
++#define RTD1319D_CRT_CLK_EN_MISC_I2C_5      59
++#define RTD1319D_CRT_CLK_EN_TSIO            60
++#define RTD1319D_CRT_CLK_EN_VE3             61
++#define RTD1319D_CRT_CLK_EN_EDP             62
++#define RTD1319D_CRT_CLK_EN_TSIO_TRX        63
++
++#define RTD1319D_CRT_CLK_EN_PCIE2           64
++#define RTD1319D_CRT_CLK_EN_ISO_GSPI        65
++#define RTD1319D_CRT_CLK_EN_EARC            66
++#define RTD1319D_CRT_CLK_EN_LITE            67
++#define RTD1319D_CRT_CLK_EN_MIPI_DSI        68
++#define RTD1319D_CRT_CLK_EN_AUCPU0          71
++#define RTD1319D_CRT_CLK_EN_CABLERX_Q       72
++#define RTD1319D_CRT_CLK_EN_NSRAM           73
++#define RTD1319D_CRT_CLK_EN_HDMITOP         74
++#define RTD1319D_CRT_CLK_EN_AUCPU_SRAM      75
++#define RTD1319D_CRT_CLK_EN_KEYLADDER       77
++#define RTD1319D_CRT_CLK_EN_IFCP_KLM        78
++#define RTD1319D_CRT_CLK_EN_IFCP            79
++
++#define RTD1319D_CRT_CLK_EN_MDL_GENPW       80
++#define RTD1319D_CRT_CLK_EN_MDL_CHIP        81
++#define RTD1319D_CRT_CLK_EN_MDL_IP          82
++#define RTD1319D_CRT_CLK_EN_MDLM2M          83
++#define RTD1319D_CRT_CLK_EN_MDL_XTAL        84
++
++#define RTD1319D_CRT_PLL_SCPU               96
++#define RTD1319D_CRT_PLL_BUS                97
++#define RTD1319D_CRT_PLL_DCSB               98
++#define RTD1319D_CRT_CLK_SYS                99
++#define RTD1319D_CRT_CLK_SYSH              100
++#define RTD1319D_CRT_PLL_DDSA              101
++#define RTD1319D_CRT_PLL_GPU               102
++#define RTD1319D_CRT_PLL_VE1               104
++#define RTD1319D_CRT_PLL_VE2               105
++#define RTD1319D_CRT_CLK_VE1               106
++#define RTD1319D_CRT_CLK_VE2               107
++#define RTD1319D_CRT_CLK_VE3               108
++#define RTD1319D_CRT_CLK_VE3_BPU           109
++#define RTD1319D_CRT_PLL_DIF               110
++#define RTD1319D_CRT_PLL_PSAUD1A           111
++#define RTD1319D_CRT_PLL_PSAUD2A           112
++#define RTD1319D_CRT_PLL_HIFI              115
++#define RTD1319D_CRT_CLK_HIFI              116
++#define RTD1319D_CRT_CLK_HIFI_ISO          118
++#define RTD1319D_CRT_PLL_EMMC_REF          119
++#define RTD1319D_CRT_PLL_EMMC              120
++#define RTD1319D_CRT_PLL_EMMC_VP0          121
++#define RTD1319D_CRT_PLL_EMMC_VP1          122
++#define RTD1319D_CRT_CLK_SC0               123
++#define RTD1319D_CRT_CLK_SC1               124
++
++#define RTD1319D_CRT_CLK_DET_PLL_BUS       144
++#define RTD1319D_CRT_CLK_DET_PLL_DCSB      145
++#define RTD1319D_CRT_CLK_DET_PLL_ACPU      146
++#define RTD1319D_CRT_CLK_DET_PLL_DDSA      147
++#define RTD1319D_CRT_CLK_DET_PLL_GPU       148
++#define RTD1319D_CRT_CLK_DET_PLL_VE1       149
++#define RTD1319D_CRT_CLK_DET_PLL_VE2       150
++#define RTD1319D_CRT_CLK_DET_PLL_HIFI      152
++
++#define RTD1319D_CRT_CLK_MAX               153
++
++#define RTD1319D_ISO_CLK_EN_LSADC            0
++#define RTD1319D_ISO_CLK_EN_ISO_GSPI         1
++#define RTD1319D_ISO_CLK_EN_MISC_CEC0        2
++#define RTD1319D_ISO_CLK_EN_CBUSRX_SYS       3
++#define RTD1319D_ISO_CLK_EN_CBUSTX_SYS       4
++#define RTD1319D_ISO_CLK_EN_CBUS_SYS         5
++#define RTD1319D_ISO_CLK_EN_CBUS_OSC         6
++#define RTD1319D_ISO_CLK_EN_MISC_IR          7
++#define RTD1319D_ISO_CLK_EN_MISC_UR0         8
++#define RTD1319D_ISO_CLK_EN_I2C0             9
++#define RTD1319D_ISO_CLK_EN_I2C1            10
++#define RTD1319D_ISO_CLK_EN_ETN_250M        11
++#define RTD1319D_ISO_CLK_EN_ETN_SYS         12
++#define RTD1319D_ISO_CLK_EN_USB_DRD         13
++#define RTD1319D_ISO_CLK_EN_USB_HOST        14
++#define RTD1319D_ISO_CLK_EN_USB_U3_HOST     15
++#define RTD1319D_ISO_CLK_EN_USB             16
++#define RTD1319D_ISO_CLK_EN_VTC             17
++#define RTD1319D_ISO_CLK_EN_MISC_VFD        18
++
++#define RTD1319D_ISO_CLK_DCO                32
++
++#define RTD1319D_ISO_CLK_MAX                33
++
++#endif /* __DT_BINDINGS_RTK_CLOCK_RTD1319D_H */
+diff --git a/include/dt-bindings/reset/rtd1319d-reset.h b/include/dt-bindings/reset/rtd1319d-reset.h
+new file mode 100644
+index 0000000..816e2c5
+--- /dev/null
++++ b/include/dt-bindings/reset/rtd1319d-reset.h
+@@ -0,0 +1,148 @@
++/* SPDX-License-Identifier: GPL-2.0-only */
++#ifndef __DT_BINDINGS_RTK_RESET_RTD1319D_H
++#define __DT_BINDINGS_RTK_RESET_RTD1319D_H
++
++#define RTD1319D_RSTN_REG_ID_SOFT_RESET1  0x0000
++#define RTD1319D_RSTN_REG_ID_SOFT_RESET2  0x0100
++#define RTD1319D_RSTN_REG_ID_SOFT_RESET3  0x0200
++#define RTD1319D_RSTN_REG_ID_SOFT_RESET4  0x0300
++#define RTD1319D_RSTN_REG_ID_SOFT_RESET7  0x0400
++#define RTD1319D_RSTN_REG_ID_SOFT_RESET9  0x0500
++#define RTD1319D_RSTN_REG_ID_DUMMY0       0x0600
++#define RTD1319D_RSTN_REG_ID_DUMMY1       0x0700
++#define RTD1319D_RSTN_REG_ID_DUMMY4       0x0800
++#define RTD1319D_RSTN_REG_ID_SOFT_RESET_BIST  0x900
++
++#define RTD1319D_CRT_RSTN_MISC              (RTD1319D_RSTN_REG_ID_SOFT_RESET1|0x00)
++#define RTD1319D_CRT_RSTN_DIP               (RTD1319D_RSTN_REG_ID_SOFT_RESET1|0x02)
++#define RTD1319D_CRT_RSTN_GSPI              (RTD1319D_RSTN_REG_ID_SOFT_RESET1|0x04)
++#define RTD1319D_CRT_RSTN_SDS               (RTD1319D_RSTN_REG_ID_SOFT_RESET1|0x06)
++#define RTD1319D_CRT_RSTN_SDS_REG           (RTD1319D_RSTN_REG_ID_SOFT_RESET1|0x08)
++#define RTD1319D_CRT_RSTN_SDS_PHY           (RTD1319D_RSTN_REG_ID_SOFT_RESET1|0x0a)
++#define RTD1319D_CRT_RSTN_DC_PHY            (RTD1319D_RSTN_REG_ID_SOFT_RESET1|0x16)
++#define RTD1319D_CRT_RSTN_DCPHY_CRT         (RTD1319D_RSTN_REG_ID_SOFT_RESET1|0x18)
++#define RTD1319D_CRT_RSTN_LSADC             (RTD1319D_RSTN_REG_ID_SOFT_RESET1|0x1a)
++#define RTD1319D_CRT_RSTN_SE                (RTD1319D_RSTN_REG_ID_SOFT_RESET1|0x1c)
++
++#define RTD1319D_CRT_RSTN_JPEG              (RTD1319D_RSTN_REG_ID_SOFT_RESET2|0x00)
++#define RTD1319D_CRT_RSTN_SD                (RTD1319D_RSTN_REG_ID_SOFT_RESET2|0x02)
++#define RTD1319D_CRT_RSTN_SDIO              (RTD1319D_RSTN_REG_ID_SOFT_RESET2|0x06)
++#define RTD1319D_CRT_RSTN_PCR_CNT           (RTD1319D_RSTN_REG_ID_SOFT_RESET2|0x08)
++#define RTD1319D_CRT_RSTN_PCIE0_STITCH      (RTD1319D_RSTN_REG_ID_SOFT_RESET2|0x0a)
++#define RTD1319D_CRT_RSTN_PCIE0_PHY         (RTD1319D_RSTN_REG_ID_SOFT_RESET2|0x0c)
++#define RTD1319D_CRT_RSTN_PCIE0             (RTD1319D_RSTN_REG_ID_SOFT_RESET2|0x0e)
++#define RTD1319D_CRT_RSTN_PCIE0_CORE        (RTD1319D_RSTN_REG_ID_SOFT_RESET2|0x10)
++#define RTD1319D_CRT_RSTN_PCIE0_POWER       (RTD1319D_RSTN_REG_ID_SOFT_RESET2|0x12)
++#define RTD1319D_CRT_RSTN_PCIE0_NONSTICH    (RTD1319D_RSTN_REG_ID_SOFT_RESET2|0x14)
++#define RTD1319D_CRT_RSTN_PCIE0_PHY_MDIO    (RTD1319D_RSTN_REG_ID_SOFT_RESET2|0x16)
++#define RTD1319D_CRT_RSTN_PCIE0_SGMII_MDIO  (RTD1319D_RSTN_REG_ID_SOFT_RESET2|0x18)
++#define RTD1319D_CRT_RSTN_UR2               (RTD1319D_RSTN_REG_ID_SOFT_RESET2|0x1a)
++#define RTD1319D_CRT_RSTN_UR1               (RTD1319D_RSTN_REG_ID_SOFT_RESET2|0x1c)
++#define RTD1319D_CRT_RSTN_MISC_SC0          (RTD1319D_RSTN_REG_ID_SOFT_RESET2|0x1e)
++
++#define RTD1319D_CRT_RSTN_AE                (RTD1319D_RSTN_REG_ID_SOFT_RESET3|0x00)
++#define RTD1319D_CRT_RSTN_CABLERX           (RTD1319D_RSTN_REG_ID_SOFT_RESET3|0x02)
++#define RTD1319D_CRT_RSTN_MD                (RTD1319D_RSTN_REG_ID_SOFT_RESET3|0x04)
++#define RTD1319D_CRT_RSTN_MISC_SC1          (RTD1319D_RSTN_REG_ID_SOFT_RESET3|0x0a)
++#define RTD1319D_CRT_RSTN_I2C_3             (RTD1319D_RSTN_REG_ID_SOFT_RESET3|0x0c)
++#define RTD1319D_CRT_RSTN_FAN               (RTD1319D_RSTN_REG_ID_SOFT_RESET3|0x0e)
++#define RTD1319D_CRT_RSTN_TVE               (RTD1319D_RSTN_REG_ID_SOFT_RESET3|0x10)
++#define RTD1319D_CRT_RSTN_AIO               (RTD1319D_RSTN_REG_ID_SOFT_RESET3|0x12)
++#define RTD1319D_CRT_RSTN_VO                (RTD1319D_RSTN_REG_ID_SOFT_RESET3|0x14)
++#define RTD1319D_CRT_RSTN_MIPI              (RTD1319D_RSTN_REG_ID_SOFT_RESET3|0x16)
++#define RTD1319D_CRT_RSTN_HDMIRX            (RTD1319D_RSTN_REG_ID_SOFT_RESET3|0x18)
++#define RTD1319D_CRT_RSTN_HDMIRX_WRAP       (RTD1319D_RSTN_REG_ID_SOFT_RESET3|0x1a)
++#define RTD1319D_CRT_RSTN_HDMI              (RTD1319D_RSTN_REG_ID_SOFT_RESET3|0x1c)
++#define RTD1319D_CRT_RSTN_DISP              (RTD1319D_RSTN_REG_ID_SOFT_RESET3|0x1e)
++
++#define RTD1319D_CRT_RSTN_SATA_PHY_POW1     (RTD1319D_RSTN_REG_ID_SOFT_RESET4|0x00)
++#define RTD1319D_CRT_RSTN_SATA_PHY_POW0     (RTD1319D_RSTN_REG_ID_SOFT_RESET4|0x02)
++#define RTD1319D_CRT_RSTN_SATA_MDIO1        (RTD1319D_RSTN_REG_ID_SOFT_RESET4|0x04)
++#define RTD1319D_CRT_RSTN_SATA_MDIO0        (RTD1319D_RSTN_REG_ID_SOFT_RESET4|0x06)
++#define RTD1319D_CRT_RSTN_SATA_WRAP         (RTD1319D_RSTN_REG_ID_SOFT_RESET4|0x08)
++#define RTD1319D_CRT_RSTN_SATA_MAC_P1       (RTD1319D_RSTN_REG_ID_SOFT_RESET4|0x0a)
++#define RTD1319D_CRT_RSTN_SATA_MAC_P0       (RTD1319D_RSTN_REG_ID_SOFT_RESET4|0x0c)
++#define RTD1319D_CRT_RSTN_SATA_MAC_COM      (RTD1319D_RSTN_REG_ID_SOFT_RESET4|0x0e)
++#define RTD1319D_CRT_RSTN_PCIE1_STITCH      (RTD1319D_RSTN_REG_ID_SOFT_RESET4|0x10)
++#define RTD1319D_CRT_RSTN_PCIE1_PHY         (RTD1319D_RSTN_REG_ID_SOFT_RESET4|0x12)
++#define RTD1319D_CRT_RSTN_PCIE1             (RTD1319D_RSTN_REG_ID_SOFT_RESET4|0x14)
++#define RTD1319D_CRT_RSTN_PCIE1_CORE        (RTD1319D_RSTN_REG_ID_SOFT_RESET4|0x16)
++#define RTD1319D_CRT_RSTN_PCIE1_POWER       (RTD1319D_RSTN_REG_ID_SOFT_RESET4|0x18)
++#define RTD1319D_CRT_RSTN_PCIE1_NONSTICH    (RTD1319D_RSTN_REG_ID_SOFT_RESET4|0x1a)
++#define RTD1319D_CRT_RSTN_PCIE1_PHY_MDIO    (RTD1319D_RSTN_REG_ID_SOFT_RESET4|0x1c)
++
++#define RTD1319D_CRT_RSTN_CABLERX_Q         (RTD1319D_RSTN_REG_ID_SOFT_RESET7|0x00)
++#define RTD1319D_CRT_RSTN_I2C_4             (RTD1319D_RSTN_REG_ID_SOFT_RESET7|0x02)
++#define RTD1319D_CRT_RSTN_I2C_5             (RTD1319D_RSTN_REG_ID_SOFT_RESET7|0x04)
++#define RTD1319D_CRT_RSTN_TSIO              (RTD1319D_RSTN_REG_ID_SOFT_RESET7|0x06)
++#define RTD1319D_CRT_RSTN_VE3_BIST          (RTD1319D_RSTN_REG_ID_SOFT_RESET7|0x08)
++#define RTD1319D_CRT_RSTN_EDP               (RTD1319D_RSTN_REG_ID_SOFT_RESET7|0x0a)
++#define RTD1319D_CRT_RSTN_VE1_MMU           (RTD1319D_RSTN_REG_ID_SOFT_RESET7|0x0c)
++#define RTD1319D_CRT_RSTN_VE1_MMU_FUNC      (RTD1319D_RSTN_REG_ID_SOFT_RESET7|0x0e)
++#define RTD1319D_CRT_RSTN_HSE_MMU           (RTD1319D_RSTN_REG_ID_SOFT_RESET7|0x10)
++#define RTD1319D_CRT_RSTN_HSE_MMU_FUNC      (RTD1319D_RSTN_REG_ID_SOFT_RESET7|0x12)
++#define RTD1319D_CRT_RSTN_MDLM2M            (RTD1319D_RSTN_REG_ID_SOFT_RESET7|0x14)
++#define RTD1319D_CRT_RSTN_ISO_GSPI          (RTD1319D_RSTN_REG_ID_SOFT_RESET7|0x16)
++#define RTD1319D_CRT_RSTN_SPI2EMMC          (RTD1319D_RSTN_REG_ID_SOFT_RESET7|0x1a)
++#define RTD1319D_CRT_RSTN_EARC              (RTD1319D_RSTN_REG_ID_SOFT_RESET7|0x1c)
++#define RTD1319D_CRT_RSTN_VE1               (RTD1319D_RSTN_REG_ID_SOFT_RESET7|0x1e)
++
++#define RTD1319D_CRT_RSTN_PCIE2_STITCH      (RTD1319D_RSTN_REG_ID_SOFT_RESET9|0x00)
++#define RTD1319D_CRT_RSTN_PCIE2_PHY         (RTD1319D_RSTN_REG_ID_SOFT_RESET9|0x02)
++#define RTD1319D_CRT_RSTN_PCIE2             (RTD1319D_RSTN_REG_ID_SOFT_RESET9|0x04)
++#define RTD1319D_CRT_RSTN_PCIE2_CORE        (RTD1319D_RSTN_REG_ID_SOFT_RESET9|0x06)
++#define RTD1319D_CRT_RSTN_PCIE2_POWER       (RTD1319D_RSTN_REG_ID_SOFT_RESET9|0x08)
++#define RTD1319D_CRT_RSTN_PCIE2_NONSTICH    (RTD1319D_RSTN_REG_ID_SOFT_RESET9|0x0a)
++#define RTD1319D_CRT_RSTN_PCIE2_PHY_MDIO    (RTD1319D_RSTN_REG_ID_SOFT_RESET9|0x0c)
++#define RTD1319D_CRT_RSTN_DCPHY_UMCTL2      (RTD1319D_RSTN_REG_ID_SOFT_RESET9|0x0e)
++#define RTD1319D_CRT_RSTN_MIPI_DSI          (RTD1319D_RSTN_REG_ID_SOFT_RESET9|0x10)
++#define RTD1319D_CRT_RSTN_HIFM              (RTD1319D_RSTN_REG_ID_SOFT_RESET9|0x12)
++#define RTD1319D_CRT_RSTN_NSRAM             (RTD1319D_RSTN_REG_ID_SOFT_RESET9|0x14)
++#define RTD1319D_CRT_RSTN_AUCPU0_REG        (RTD1319D_RSTN_REG_ID_SOFT_RESET9|0x16)
++#define RTD1319D_CRT_RSTN_MDL_GENPW         (RTD1319D_RSTN_REG_ID_SOFT_RESET9|0x18)
++#define RTD1319D_CRT_RSTN_MDL_CHIP          (RTD1319D_RSTN_REG_ID_SOFT_RESET9|0x1a)
++#define RTD1319D_CRT_RSTN_MDL_IP            (RTD1319D_RSTN_REG_ID_SOFT_RESET9|0x1c)
++
++#define RTD1319D_CRT_RSTN_EMMC              (RTD1319D_RSTN_REG_ID_DUMMY0|0x00)
++#define RTD1319D_CRT_RSTN_GPU               (RTD1319D_RSTN_REG_ID_DUMMY1|0x00)
++#define RTD1319D_CRT_RSTN_VE2               (RTD1319D_RSTN_REG_ID_DUMMY4|0x00)
++
++#define RTD1319D_CRT_RSTN_ISO_BIST          (RTD1319D_RSTN_REG_ID_SOFT_RESET_BIST|0x00)
++#define RTD1319D_CRT_RSTN_MAIN_BIST         (RTD1319D_RSTN_REG_ID_SOFT_RESET_BIST|0x02)
++#define RTD1319D_CRT_RSTN_MAIN2_BIST        (RTD1319D_RSTN_REG_ID_SOFT_RESET_BIST|0x04)
++#define RTD1319D_CRT_RSTN_VE1_BIST          (RTD1319D_RSTN_REG_ID_SOFT_RESET_BIST|0x06)
++#define RTD1319D_CRT_RSTN_VE2_BIST          (RTD1319D_RSTN_REG_ID_SOFT_RESET_BIST|0x08)
++#define RTD1319D_CRT_RSTN_DCPHY_BIST        (RTD1319D_RSTN_REG_ID_SOFT_RESET_BIST|0x0a)
++#define RTD1319D_CRT_RSTN_GPU_BIST          (RTD1319D_RSTN_REG_ID_SOFT_RESET_BIST|0x0c)
++#define RTD1319D_CRT_RSTN_DISP_BIST         (RTD1319D_RSTN_REG_ID_SOFT_RESET_BIST|0x0e)
++#define RTD1319D_CRT_RSTN_CAS_BIST          (RTD1319D_RSTN_REG_ID_SOFT_RESET_BIST|0x12)
++
++#define RTD1319D_ISO_RSTN_VFD               (0x00)
++#define RTD1319D_ISO_RSTN_IR                (0x01)
++#define RTD1319D_ISO_RSTN_CEC0              (0x02)
++#define RTD1319D_ISO_RSTN_CEC1              (0x03)
++#define RTD1319D_ISO_RSTN_ISO_GSPI          (0x04)
++#define RTD1319D_ISO_RSTN_CBUSTX            (0x05)
++#define RTD1319D_ISO_RSTN_CBUSRX            (0x06)
++#define RTD1319D_ISO_RSTN_LSADC             (0x07)
++#define RTD1319D_ISO_RSTN_UR0               (0x08)
++#define RTD1319D_ISO_RSTN_GMAC              (0x09)
++#define RTD1319D_ISO_RSTN_GPHY              (0x0a)
++#define RTD1319D_ISO_RSTN_I2C_0             (0x0b)
++#define RTD1319D_ISO_RSTN_I2C_1             (0x0c)
++#define RTD1319D_ISO_RSTN_CBUS              (0x0d)
++#define RTD1319D_ISO_RSTN_USB_DRD           (0x0e)
++#define RTD1319D_ISO_RSTN_USB_HOST          (0x0f)
++#define RTD1319D_ISO_RSTN_USB_PHY_0         (0x10)
++#define RTD1319D_ISO_RSTN_USB_PHY_1         (0x11)
++#define RTD1319D_ISO_RSTN_USB_PHY_2         (0x12)
++#define RTD1319D_ISO_RSTN_USB               (0x13)
++#define RTD1319D_ISO_RSTN_TYPE_C            (0x14)
++#define RTD1319D_ISO_RSTN_USB_U3_HOST       (0x15)
++#define RTD1319D_ISO_RSTN_USB3_PHY0_POW     (0x16)
++#define RTD1319D_ISO_RSTN_USB3_P0_MDIO      (0x17)
++#define RTD1319D_ISO_RSTN_USB3_PHY1_POW     (0x18)
++#define RTD1319D_ISO_RSTN_USB3_P1_MDIO      (0x19)
++#define RTD1319D_ISO_RSTN_VTC               (0x1a)
++
++#endif /* __DT_BINDINGS_RTK_RESET_RTD1319D_H */
+diff --git a/include/soc/realtek/rtk_clk_det.h b/include/soc/realtek/rtk_clk_det.h
+new file mode 100644
+index 0000000..d96dd41
+--- /dev/null
++++ b/include/soc/realtek/rtk_clk_det.h
+@@ -0,0 +1,36 @@
++#ifndef __RTK_CLK_DET_H
++#define __RTK_CLK_DET_H
++
++struct device;
++struct clk;
++
++enum {
++	CLK_DET_TYPE_GENERIC = 0,
++	CLK_DET_TYPE_CRT = 0,     /* for compatible */
++	CLK_DET_TYPE_SC_WRAP = 1,
++	CLK_DET_TYPE_HDMI_TOP = 2,
++};
++
++struct clk_det_initdata {
++        const char *name;
++        void __iomem *base;
++        uint32_t type;
++        struct clk *ref;
++};
++
++#if IS_ENABLED(CONFIG_RTK_CLK_DET)
++
++struct clk *devm_clk_det_register(struct device *dev, const struct clk_det_initdata *initdata);
++void devm_clk_det_unregister(struct clk *clk);
++
++#else
++static inline struct clk *devm_clk_det_register(struct device *dev, const struct clk_det_initdata *initdata)
++{
++	return ERR_PTR(-EINVAL);
++}
++
++static inline void devm_clk_det_unregister(struct clk *clk)
++{}
++#endif /* IS_ENABLED(CONFIG_RTK_CLK_DET) */
++
++#endif /* __RTK_CLK_DET_H */

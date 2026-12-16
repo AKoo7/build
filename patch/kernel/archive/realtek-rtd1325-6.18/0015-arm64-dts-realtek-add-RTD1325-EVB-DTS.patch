@@ -1,0 +1,3043 @@
+diff --git a/arch/arm64/boot/dts/realtek/Makefile b/arch/arm64/boot/dts/realtek/Makefile
+index ef8d8fc..32df74c 100644
+--- a/arch/arm64/boot/dts/realtek/Makefile
++++ b/arch/arm64/boot/dts/realtek/Makefile
+@@ -13,3 +13,6 @@ dtb-$(CONFIG_ARCH_REALTEK) += rtd1395-bpi-m4.dtb
+ dtb-$(CONFIG_ARCH_REALTEK) += rtd1395-lionskin.dtb
+ 
+ dtb-$(CONFIG_ARCH_REALTEK) += rtd1619-mjolnir.dtb
++
++# Realtek RTD1325
++dtb-$(CONFIG_ARCH_REALTEK) += rtd1325-evb.dtb
+diff --git a/arch/arm64/boot/dts/realtek/rtd1325-evb.dts b/arch/arm64/boot/dts/realtek/rtd1325-evb.dts
+new file mode 100644
+index 0000000..8266c68
+--- /dev/null
++++ b/arch/arm64/boot/dts/realtek/rtd1325-evb.dts
+@@ -0,0 +1,3026 @@
++/dts-v1/;
++
++/ {
++	interrupt-parent = <0x01>;
++	#address-cells = <0x01>;
++	#size-cells = <0x01>;
++	hint-remove-apw7899-and-add-pwmdcdc;
++	compatible = "realtek,livingvampire", "realtek,rtd1325";
++	model = "Realtek Living Vampire EVB (2GB)";
++
++	aliases {
++		i2c0 = "/soc@0/rbus@98000000/syscon@7000/i2c_0@d00";
++		i2c1 = "/soc@0/rbus@98000000/syscon@7000/i2c_1@c00";
++		i2c4 = "/soc@0/rbus@98000000/syscon@1b000/i2c_4@a00";
++		i2c5 = "/soc@0/rbus@98000000/syscon@1b000/i2c_5@b00";
++		mmc0 = "/soc@0/rbus@98000000/emmc@12000";
++		serial0 = "/soc@0/rbus@98000000/syscon@7000/serial@800";
++		serial1 = "/soc@0/rbus@98000000/syscon@1b000/serial@200";
++		serial2 = "/soc@0/rbus@98000000/syscon@1b000/serial@400";
++		watchdog0 = "/soc@0/rbus@98000000/syscon@7000/watchdog@a20";
++	};
++
++	reserved-memory {
++		#address-cells = <0x01>;
++		#size-cells = <0x01>;
++		ranges;
++		phandle = <0x6b>;
++
++		protected_mem@40000 {
++			reg = <0x40000 0xc00000>;
++			no-map;
++			phandle = <0x6c>;
++		};
++
++		metadata@c40000 {
++			compatible = "metadata";
++			reg = <0xc40000 0x3c4000>;
++			no-map;
++			phandle = <0x6d>;
++		};
++
++		comm@4080000 {
++			compatible = "comm";
++			reg = <0x4080000 0x1000>;
++			phandle = <0x6e>;
++		};
++
++		ringbuf@40ff000 {
++			compatible = "ringbuf";
++			reg = <0x40ff000 0x4000>;
++			phandle = <0x6f>;
++		};
++
++		dlsr_param@4110000 {
++			reg = <0x4110000 0x30000>;
++			no-map;
++			phandle = <0x70>;
++		};
++
++		hifi@f800000 {
++			reg = <0xf800000 0x800000>;
++			no-map;
++			phandle = <0x71>;
++		};
++
++		tee@10000000 {
++			reg = <0x10000000 0x4000000>;
++			no-map;
++			phandle = <0x72>;
++		};
++
++		vo_reserved@4800000 {
++			reg = <0x4800000 0x7d000>;
++			no-map;
++			phandle = <0x73>;
++		};
++
++		buffer@2F700000 {
++			reg = <0x2f700000 0x900000>;
++			phandle = <0x02>;
++		};
++
++		ramoops@97FF0000 {
++			compatible = "ramoops";
++			reg = <0x97ff0000 0x8000>;
++			console-size = <0x4000>;
++			record-size = <0x4000>;
++			phandle = <0x74>;
++		};
++
++		linux,default_cma {
++			compatible = "shared-dma-pool";
++			size = <0x2000000>;
++			alignment = <0x400000>;
++			alloc-ranges = <0x00 0x20000000>;
++			linux,cma-default;
++			reusable;
++			phandle = <0x75>;
++		};
++
++		vo_dsc3 {
++			compatible = "shared-dma-pool";
++			size = <0xc000000>;
++			alignment = <0x400000>;
++			alloc-ranges = <0x20000000 0x10000000>;
++			reusable;
++			phandle = <0x76>;
++		};
++
++		tp_ssc2 {
++			compatible = "shared-dma-pool";
++			size = <0x2000000>;
++			alignment = <0x400000>;
++			alloc-ranges = <0x00 0x20000000>;
++			reusable;
++			phandle = <0x77>;
++		};
++
++		audio_ssc1 {
++			compatible = "shared-dma-pool";
++			size = <0x1000000>;
++			alignment = <0x400000>;
++			alloc-ranges = <0x00 0x1fc00000>;
++			reusable;
++			phandle = <0x78>;
++		};
++
++		video_dsc5 {
++			compatible = "shared-dma-pool";
++			size = <0x8000000>;
++			alignment = <0x400000>;
++			alloc-ranges = <0x30000000 0x10000000>;
++			reusable;
++			phandle = <0x79>;
++		};
++
++		ao_ssc6 {
++			compatible = "shared-dma-pool";
++			size = <0x1000000>;
++			alignment = <0x400000>;
++			alloc-ranges = <0x00 0x1fc00000>;
++			reusable;
++			phandle = <0x7a>;
++		};
++
++		ota_dsc8 {
++			compatible = "shared-dma-pool";
++			size = <0x4000000>;
++			alignment = <0x400000>;
++			alloc-ranges = <0x00 0x1fc00000>;
++			reusable;
++			phandle = <0x7b>;
++		};
++
++		fwstack_ssc4 {
++			compatible = "shared-dma-pool";
++			size = <0xc00000>;
++			alignment = <0x400000>;
++			alloc-ranges = <0x00 0x1fc00000>;
++			reusable;
++			phandle = <0x7c>;
++		};
++
++		hifi_b1p5 {
++			compatible = "shared-dma-pool";
++			size = <0x400000>;
++			alignment = <0x400000>;
++			alloc-ranges = <0x40000000 0x20000000>;
++			reusable;
++			phandle = <0x7d>;
++		};
++
++		vo_s_dsc3 {
++			compatible = "shared-dma-pool";
++			size = <0x13000000>;
++			alignment = <0x400000>;
++			alloc-ranges = <0x40000000 0x40000000>;
++			reusable;
++			phandle = <0x7e>;
++		};
++	};
++
++	bootlogo {
++		compatible = "realtek,bootlogo";
++		memory-region = <0x02>;
++	};
++
++	clocks {
++
++		osc {
++			compatible = "fixed-clock";
++			clock-frequency = <0x19bfcc0>;
++			clock-output-names = "osc27m";
++			#clock-cells = <0x00>;
++			phandle = <0x7f>;
++		};
++	};
++
++	cpus {
++		#address-cells = <0x01>;
++		#size-cells = <0x00>;
++
++		cpu@0 {
++			device_type = "cpu";
++			compatible = "arm,cortex-a55";
++			reg = <0x00>;
++			enable-method = "psci";
++			next-level-cache = <0x03>;
++			clocks = <0x04>;
++			dynamic-power-coefficient = <0x7a>;
++			#cooling-cells = <0x02>;
++			cpu-supply = <0x05>;
++			operating-points-v2 = <0x06>;
++			phandle = <0x0b>;
++
++			l2-cache {
++				compatible = "cache";
++				next-level-cache = <0x07>;
++				cache-level = <0x02>;
++				cache-unified;
++				cache-size = <0x10000>;
++				cache-line-size = <0x40>;
++				cache-sets = <0x100>;
++				phandle = <0x03>;
++			};
++		};
++
++		cpu@100 {
++			device_type = "cpu";
++			compatible = "arm,cortex-a55";
++			reg = <0x100>;
++			enable-method = "psci";
++			next-level-cache = <0x08>;
++			clocks = <0x04>;
++			dynamic-power-coefficient = <0x7a>;
++			#cooling-cells = <0x02>;
++			cpu-supply = <0x05>;
++			operating-points-v2 = <0x06>;
++			phandle = <0x0c>;
++
++			l2-cache {
++				compatible = "cache";
++				next-level-cache = <0x07>;
++				cache-level = <0x02>;
++				cache-unified;
++				cache-size = <0x10000>;
++				cache-line-size = <0x40>;
++				cache-sets = <0x100>;
++				phandle = <0x08>;
++			};
++		};
++
++		cpu@200 {
++			device_type = "cpu";
++			compatible = "arm,cortex-a55";
++			reg = <0x200>;
++			enable-method = "psci";
++			next-level-cache = <0x09>;
++			clocks = <0x04>;
++			dynamic-power-coefficient = <0x7a>;
++			#cooling-cells = <0x02>;
++			cpu-supply = <0x05>;
++			operating-points-v2 = <0x06>;
++			phandle = <0x0d>;
++
++			l2-cache {
++				compatible = "cache";
++				next-level-cache = <0x07>;
++				cache-level = <0x02>;
++				cache-unified;
++				cache-size = <0x10000>;
++				cache-line-size = <0x40>;
++				cache-sets = <0x100>;
++				phandle = <0x09>;
++			};
++		};
++
++		cpu@300 {
++			device_type = "cpu";
++			compatible = "arm,cortex-a55";
++			reg = <0x300>;
++			enable-method = "psci";
++			next-level-cache = <0x0a>;
++			clocks = <0x04>;
++			dynamic-power-coefficient = <0x7a>;
++			#cooling-cells = <0x02>;
++			cpu-supply = <0x05>;
++			operating-points-v2 = <0x06>;
++			phandle = <0x0e>;
++
++			l2-cache {
++				compatible = "cache";
++				next-level-cache = <0x07>;
++				cache-level = <0x02>;
++				cache-unified;
++				cache-size = <0x10000>;
++				cache-line-size = <0x40>;
++				cache-sets = <0x100>;
++				phandle = <0x0a>;
++			};
++		};
++
++		l3-cache {
++			compatible = "cache";
++			cache-level = <0x03>;
++			cache-unified;
++			cache-size = <0x80000>;
++			cache-line-size = <0x40>;
++			cache-sets = <0x200>;
++			phandle = <0x07>;
++		};
++	};
++
++	timer {
++		compatible = "arm,armv8-timer";
++		interrupts = <0x01 0x0d 0x08 0x01 0x0e 0x08 0x01 0x0b 0x08 0x01 0x0a 0x08 0x01 0x09 0x04>;
++		phandle = <0x80>;
++	};
++
++	pmu {
++		compatible = "arm,armv8-pmuv3";
++		interrupts = <0x01 0x07 0x08>;
++		interrupt-affinity = <0x0b 0x0c 0x0d 0x0e>;
++		phandle = <0x81>;
++	};
++
++	psci {
++		compatible = "arm,psci-1.0";
++		method = "smc";
++		phandle = <0x82>;
++	};
++
++	firmware {
++
++		optee {
++			compatible = "linaro,optee-tz";
++			method = "smc";
++
++			rtk,acl {
++				rtk,acl-enable;
++				rtk,acl-mode = <0x01>;
++				rtk,acl-level = <0x01>;
++				rtk,acl-array = <0x0f>;
++
++				rtkacl_ta {
++					ta-uuid = <0xd1ca22 0x17644e35 0x90aa5b8c 0x12630764>;
++					ca-list = <0x10 0x11>;
++					phandle = <0x0f>;
++				};
++
++				rtkacl_ca_0 {
++					process-name = "vendor.realtek.nflx_mgkid@1.0-service";
++					uid = <0x3e8 0x00>;
++					gid = <0x3e8 0x00>;
++					phandle = <0x10>;
++				};
++
++				rtkacl_ca_1 {
++					process-name = "vendor.realtek.nflx_mgkid-service";
++					uid = <0x3e8 0x00>;
++					gid = <0x3e8 0x00>;
++					phandle = <0x11>;
++				};
++			};
++		};
++	};
++
++	tee-dpi {
++		compatible = "realtek,tee-dpi";
++		realtek,misc = <0x12>;
++		status = "disabled";
++		temp-delta = <0x1388>;
++		phandle = <0x83>;
++
++		ddr4 {
++
++			zq-cal {
++				zq-vref = <0x47d4 0xcd50 0xc730>;
++				zprog-values = <0x300118 0x90118 0x260118 0x1180124 0x180530>;
++				zq-ena-nocd2 = <0x00 0x00 0x00 0x00 0x01>;
++				zprog-nocd2 = <0x00 0x00 0x00 0x00 0x118>;
++			};
++
++			rx-dq-cal {
++				delta-width = <0x04>;
++				cal-time = <0x3e8>;
++			};
++		};
++
++		lpddr4 {
++
++			zq-cal {
++				zq-vref = <0xc670 0xcd50 0xcc40>;
++				zprog-values = <0x300030 0x90030 0x260018 0xc0124>;
++				zq-ena-nocd2 = <0x01 0x01 0x01 0x01>;
++				zprog-nocd2 = <0x11d 0x11d 0x30 0x318>;
++			};
++
++			rx-dq-cal {
++				delta-width = <0x04>;
++				cal-time = <0x3e8>;
++			};
++		};
++
++		ddr3 {
++
++			zq-cal {
++				zq-vref = <0xcd50 0xcd50 0xcd50>;
++				zprog-values = <0x200118 0x120118 0x180118 0x1180124>;
++				zq-ena-nocd2 = <0x00 0x00 0x00 0x00>;
++				zprog-nocd2 = <0x00 0x00 0x00 0x00>;
++			};
++
++			rx-dq-cal {
++				delta-width = <0x04>;
++				cal-time = <0x3e8>;
++			};
++		};
++	};
++
++	soc@0 {
++		compatible = "simple-bus";
++		#address-cells = <0x01>;
++		#size-cells = <0x01>;
++		ranges = <0x00 0x00 0x40000 0xff100000 0xff100000 0x200000 0x40000 0x40000 0x20000 0xa0000000 0xa0000000 0x10000000 0x98000000 0x98000000 0x700000>;
++
++		rbus@98000000 {
++			compatible = "simple-bus";
++			reg = <0x98000000 0x700000>;
++			#address-cells = <0x01>;
++			#size-cells = <0x01>;
++			ranges = <0x00 0x98000000 0x700000 0x10040000 0x40000 0x20000 0xa0000000 0xa0000000 0x10000000>;
++			phandle = <0x84>;
++
++			syscon@0 {
++				compatible = "realtek,rtd1319d-crt", "syscon", "simple-mfd";
++				reg = <0x00 0x1000>;
++				reg-io-width = <0x04>;
++				#address-cells = <0x01>;
++				#size-cells = <0x01>;
++				ranges = <0x00 0x00 0x1000>;
++				phandle = <0x23>;
++
++				clock-controller@0 {
++					reg = <0x00 0x1000>;
++					compatible = "realtek,rtd1315e-crt-clk";
++					#clock-cells = <0x01>;
++					#reset-cells = <0x01>;
++					phandle = <0x13>;
++				};
++			};
++
++			rng@1000 {
++				compatible = "realtek,rt13xxd-rng";
++				reg = <0x1000 0x2000>;
++				status = "okay";
++				phandle = <0x85>;
++			};
++
++			hse@5000 {
++				reg = <0x5000 0x1000>;
++				compatible = "realtek,rtd1319d-hse";
++				interrupts = <0x00 0x1b 0x04>;
++				clocks = <0x13 0x2e>;
++				status = "okay";
++				phandle = <0x86>;
++			};
++
++			syscon@7000 {
++				compatible = "syscon", "simple-mfd";
++				reg = <0x7000 0x1000>;
++				reg-io-width = <0x04>;
++				#address-cells = <0x01>;
++				#size-cells = <0x01>;
++				ranges = <0x00 0x7000 0x1000>;
++				phandle = <0x14>;
++
++				gpio_manager {
++					compatible = "realtek,gpio-manager";
++					status = "disabled";
++					phandle = <0x87>;
++				};
++
++				clock-controller@0 {
++					reg = <0x00 0x1000>;
++					compatible = "realtek,rtd1315e-iso-clk";
++					#clock-cells = <0x01>;
++					#reset-cells = <0x01>;
++					phandle = <0x1b>;
++				};
++
++				iso_irq_mux {
++					compatible = "realtek,rtd1325-iso-irq-mux";
++					syscon = <0x14>;
++					interrupts-extended = <0x01 0x00 0x29 0x04 0x01 0x00 0x00 0x04>;
++					interrupt-controller;
++					#address-cells = <0x00>;
++					#interrupt-cells = <0x01>;
++					phandle = <0x18>;
++				};
++
++				rtk_pm {
++					compatible = "realtek,rtk_pm";
++					system-power-controller;
++					syscon = <0x14>;
++					pm-dbg = <0x00>;
++					status = "okay";
++					clocks = <0x15 0x00>;
++					clock-names = "dco";
++					wakeup-flags = <0x3f>;
++					wakeup-gpio-list = <0x12 0x01 0x00 0x1f 0x01 0x00>;
++					wakeup-timer = <0x00>;
++					dco = <0x00>;
++					rtk-bt = <0x1f>;
++					phandle = <0x1c>;
++				};
++
++				rfkill_gpio {
++					compatible = "realtek,rfkill";
++					realtek,iso = <0x14>;
++					realtek,pinctrl = <0x16>;
++					rfkill-gpios = <0x17 0x14 0x00>;
++					status = "okay";
++					phandle = <0x88>;
++				};
++
++				pwm@cc {
++					compatible = "realtek,rtk-pwm-v2";
++					#pwm-cells = <0x02>;
++					reg = <0xcc 0x10>;
++					realtek,iso = <0x14>;
++					status = "okay";
++					phandle = <0x22>;
++
++					pwm_0 {
++						enable = <0x01>;
++						clkout_div = <0xff>;
++						clksrc_div = <0x01>;
++						duty_rate = <0x34>;
++					};
++
++					pwm_1 {
++						enable = <0x01>;
++						clkout_div = <0xff>;
++						clksrc_div = <0x01>;
++						duty_rate = <0x38>;
++					};
++
++					pwm_2 {
++						enable = <0x01>;
++						clkout_div = <0x6d>;
++						clksrc_div = <0x00>;
++						duty_rate = <0x1e>;
++					};
++
++					pwm_3 {
++						enable = <0x00>;
++						clkout_div = <0xff>;
++						clksrc_div = <0x01>;
++						duty_rate = <0x32>;
++					};
++				};
++
++				gpio@100 {
++					compatible = "realtek,gpio";
++					reg = <0x100 0x100 0x00 0xb0>;
++					syscon = <0x14>;
++					realtek,gpio_base = <0x00>;
++					realtek,gpio_numbers = <0x52>;
++					interrupt-parent = <0x18>;
++					#address-cells = <0x00>;
++					#interrupt-cells = <0x01>;
++					interrupt-controller;
++					interrupts = <0x13 0x14>;
++					gpio-ranges = <0x16 0x00 0x00 0x52>;
++					gpio-controller;
++					#gpio-cells = <0x02>;
++					status = "okay";
++					phandle = <0x17>;
++				};
++
++				gpio-keys {
++					compatible = "gpio-keys";
++					pinctrl-0 = <0x19>;
++
++					btn_rst {
++						label = "BTN_RST";
++						gpios = <0x17 0x1b 0x01>;
++						linux,code = <0xc4>;
++					};
++				};
++
++				irda@400 {
++					compatible = "realtek,rtk-ir";
++					interrupt-parent = <0x18>;
++					reg = <0x400 0x100>;
++					syscon = <0x14>;
++					interrupts = <0x05>;
++					pinctrl-names = "default";
++					pinctrl-0 = <0x1a>;
++					clock-names = "irda";
++					clocks = <0x1b 0x07>;
++					resets = <0x1b 0x01>;
++					hw,rc-map-name = "rc-realtek-dhc";
++					hw1,rc-map-name = "rc-ruwido";
++					status = "okay";
++					wakeup-key = <0x74 0x94 0x16>;
++					phandle = <0x89>;
++				};
++
++				reboot-mode@640 {
++					compatible = "realtek,reboot-mode";
++					reg = <0x640 0x04>;
++					status = "okay";
++					phandle = <0x8a>;
++				};
++
++				pm-alarm@660 {
++					reg = <0x660 0x04>;
++					compatible = "realtek,pm-alarm";
++					realtek,pm-device = <0x1c>;
++					additional-overhead-ms = <0x97e>;
++					status = "okay";
++					phandle = <0x8b>;
++				};
++
++				serial@800 {
++					compatible = "snps,dw-apb-uart";
++					reg = <0x800 0x400>;
++					reg-shift = <0x02>;
++					reg-io-width = <0x04>;
++					interrupts = <0x00 0x44 0x04>;
++					clock-frequency = <0x19bfcc00>;
++					status = "okay";
++					phandle = <0x8c>;
++				};
++
++				watchdog@a20 {
++					compatible = "realtek,watchdog";
++					reg = <0xa20 0x10 0xa30 0x08>;
++					interrupts-extended = <0x18 0x04>;
++					timeout-sec = <0x14>;
++					realtek,ov-rstb-oe-init = <0x00>;
++					realtek,ov-rstb-oe = <0x00>;
++					status = "okay";
++					phandle = <0x8d>;
++				};
++
++				i2c_0@d00 {
++					compatible = "realtek,highspeed-i2c";
++					reg = <0xd00 0x100 0x00 0x100>;
++					interrupt-parent = <0x18>;
++					interrupts = <0x08>;
++					pinctrl-names = "default";
++					pinctrl-0 = <0x1d>;
++					clocks = <0x1b 0x09>;
++					resets = <0x1b 0x0b>;
++					status = "disabled";
++					clock-frequency = <0x33e140>;
++					phandle = <0x8e>;
++				};
++
++				i2c_1@c00 {
++					compatible = "realtek,i2c";
++					reg = <0xc00 0x100 0x00 0x100>;
++					interrupt-parent = <0x18>;
++					interrupts = <0x0b>;
++					pinctrl-names = "default", "gpio_mode";
++					pinctrl-0 = <0x1e>;
++					pinctrl-1 = <0x1f>;
++					scl-gpios = <0x17 0x10 0x00>;
++					sda-gpios = <0x17 0x11 0x10>;
++					#address-cells = <0x01>;
++					#size-cells = <0x00>;
++					clocks = <0x1b 0x0a>;
++					resets = <0x1b 0x0c>;
++					clock-frequency = <0xc350>;
++					status = "okay";
++					phandle = <0x8f>;
++				};
++
++				leds {
++					compatible = "rtd1325-pwm-leds";
++					pinctrl-names = "default";
++					pinctrl-0 = <0x20 0x21>;
++					status = "okay";
++					phandle = <0x90>;
++
++					led-0 {
++						gpios = <0x17 0x1a 0x00>;
++						label = "led-0";
++						pwms = <0x22 0x00 0x7a120>;
++						max-brightness = <0xff>;
++						default-state = "on";
++					};
++
++					led-1 {
++						gpios = <0x17 0x1d 0x00>;
++						label = "led-1";
++						pwms = <0x22 0x01 0x7a120>;
++						max-brightness = <0xff>;
++						default-state = "on";
++					};
++				};
++			};
++
++			syscon@8000 {
++				compatible = "syscon", "simple-mfd";
++				reg = <0x8000 0x1000>;
++				reg-io-width = <0x04>;
++				#address-cells = <0x01>;
++				#size-cells = <0x01>;
++				ranges = <0x00 0x8000 0x1000>;
++				phandle = <0x91>;
++
++				rtk-dbus-pmu@0 {
++					compatible = "realtek,rtk-13xxe-dbus-pmu";
++					reg = <0x00 0xd00>;
++					interrupts = <0x00 0x23 0x04>;
++					status = "disabled";
++					overflow = <0x01>;
++					phandle = <0x92>;
++
++					dbus_sysh {
++						compatible = "dbus-sysh";
++						has_ext = <0x01>;
++						ext_info = <0x778>;
++						phandle = <0x93>;
++					};
++				};
++			};
++
++			syscon@c000 {
++				compatible = "syscon", "simple-mfd";
++				reg = <0xc000 0x1000>;
++				#address-cells = <0x01>;
++				#size-cells = <0x01>;
++				ranges = <0x00 0xc000 0x1000>;
++				phandle = <0x94>;
++			};
++
++			syscon@d000 {
++				compatible = "syscon", "simple-mfd";
++				reg = <0xd000 0x1000>;
++				reg-io-width = <0x04>;
++				#address-cells = <0x01>;
++				#size-cells = <0x01>;
++				ranges = <0x00 0xd000 0x1000>;
++				phandle = <0x95>;
++			};
++
++			syscon@121000 {
++				compatible = "syscon", "simple-mfd";
++				reg = <0x121000 0x1000>;
++				reg-io-width = <0x04>;
++				#address-cells = <0x01>;
++				#size-cells = <0x01>;
++				ranges = <0x00 0x121000 0x1000>;
++				phandle = <0x66>;
++			};
++
++			lsadc@7900 {
++				compatible = "realtek,rtk-lsadc0";
++				interrupt-parent = <0x18>;
++				interrupts = <0x03>;
++				reg = <0x7900 0x200>;
++				realtek,crt = <0x23>;
++				clk_gating_en = <0x01>;
++				debounce0_cnt = <0x08>;
++				clocks = <0x1b 0x00>;
++				resets = <0x1b 0x07>;
++				status = "okay";
++				phandle = <0x96>;
++
++				lsadc0-pad0 {
++					activate = <0x01>;
++					ctrl_mode = <0x00>;
++					sw_idx = <0x00>;
++					voltage_threshold = <0x04>;
++					adc_val_baseline = <0xff>;
++				};
++
++				lsadc0-pad1 {
++					activate = <0x01>;
++					ctrl_mode = <0x00>;
++					sw_idx = <0x01>;
++					voltage_threshold = <0xff>;
++					adc_val_baseline = <0xff>;
++				};
++			};
++
++			nand@10000 {
++				compatible = "realtek,rtd13xxe-nf";
++				reg = <0x10000 0x400 0x1f0 0x20>;
++				pinctrl-names = "default";
++				pinctrl-0 = <0x24>;
++				clocks = <0x13 0x15>;
++				clock-names = "nand";
++				status = "disabled";
++				phandle = <0x97>;
++			};
++
++			emmc@12000 {
++				emmc_tuning_addr64 = <0x00 0xd20bae00>;
++				emmc_tuning_addr = <0xd20bae00>;
++				compatible = "realtek,rtd-dw-cqe-emmc";
++				reg = <0x12000 0x600 0x12180 0x60>;
++				reg-names = "emmc", "cqhci";
++				realtek,m2tmx = <0x25>;
++				interrupts = <0x00 0x2a 0x04>;
++				clocks = <0x13 0x1a 0x13 0x16 0x13 0x79 0x13 0x7a>;
++				clock-names = "core", "bus", "vp0", "vp1";
++				bus-width = <0x08>;
++				non-removable;
++				disable-wp;
++				mmc-hs200-1_8v;
++				mmc-ddr-1_8v;
++				mmc-hs400-1_8v;
++				mmc-hs400-enhanced-strobe;
++				clock-freq-min-max = <0x493e0 0x17d78400>;
++				clock-frequency = <0x61a80>;
++				vmmc-supply = <0x26>;
++				resets = <0x13 0x600>;
++				reset-names = "reset";
++				speed-step = <0x04>;
++				cqe = <0x01>;
++				rdq-ctrl = <0x00>;
++				pinctrl-names = "default", "sdr50", "ddr50", "hs200", "hs400", "tune0", "tune1", "tune2", "tune3", "tune4";
++				pinctrl-0 = <0x27>;
++				pinctrl-1 = <0x27>;
++				pinctrl-2 = <0x28>;
++				pinctrl-3 = <0x29>;
++				pinctrl-4 = <0x2a>;
++				pinctrl-5 = <0x2b>;
++				pinctrl-6 = <0x2c>;
++				pinctrl-7 = <0x2d>;
++				pinctrl-8 = <0x2e>;
++				pinctrl-9 = <0x2f>;
++				status = "okay";
++				phandle = <0x98>;
++			};
++
++			mcp@15000 {
++				compatible = "realtek,mcp";
++				reg = <0x15000 0x1000>;
++				hwlocks = <0x30 0x01>;
++				status = "okay";
++				phandle = <0x99>;
++			};
++
++			r8169soc@16000 {
++				compatible = "realtek,rtd1325-r8169soc";
++				reg = <0x16000 0x1000>;
++				realtek,iso = <0x14>;
++				realtek,pinctrl = <0x16>;
++				interrupts = <0x00 0x16 0x04>;
++				pinctrl-names = "default";
++				pinctrl-0 = <0x31>;
++				local-mac-address = [e0 e8 05 03 1c f2];
++				wol-enable = <0x00>;
++				output-mode = <0x00>;
++				acp = <0x00>;
++				eee = <0x01>;
++				clocks = <0x1b 0x0b 0x1b 0x0c>;
++				clock-names = "etn_250m", "etn_sys";
++				resets = <0x1b 0x09 0x1b 0x0a>;
++				reset-names = "gmac", "gphy";
++				nvmem-cells = <0x32>;
++				nvmem-cell-names = "rc_r_amp_cal";
++				status = "okay";
++				led-cfg = <0x82>;
++				phandle = <0x9a>;
++			};
++
++			efuse@17000 {
++				compatible = "realtek,rtd1319d-otp";
++				reg = <0x17000 0xc00 0x32000 0x1000>;
++				#address-cells = <0x01>;
++				#size-cells = <0x01>;
++				read-only;
++				clocks = <0x15 0x00>;
++				hwlocks = <0x30 0x00>;
++				phandle = <0x9b>;
++
++				bond_id@3c8,0 {
++					reg = <0x3c8 0x04>;
++					phandle = <0x33>;
++				};
++
++				ca-type@3ec,0 {
++					reg = <0x3ec 0x01>;
++					phandle = <0x57>;
++				};
++
++				mob_remark@48c,7 {
++					reg = <0x48c 0x01>;
++					bits = <0x07 0x01>;
++					phandle = <0x34>;
++				};
++
++				etn_rc_r_amp_cal@500,0 {
++					reg = <0x500 0x08>;
++					phandle = <0x32>;
++				};
++
++				cec-trim@524,0 {
++					reg = <0x524 0x01>;
++					bits = <0x00 0x05>;
++					phandle = <0x3d>;
++				};
++
++				usb-port0-dc-cal@528,0 {
++					reg = <0x528 0x01>;
++					bits = <0x00 0x05>;
++					phandle = <0x4c>;
++				};
++
++				usb-port1-dc-cal@529,0 {
++					reg = <0x529 0x01>;
++					bits = <0x00 0x05>;
++					phandle = <0x4f>;
++				};
++
++				usb-port2-dc-cal@52a,0 {
++					reg = <0x52a 0x01>;
++					bits = <0x00 0x05>;
++					phandle = <0x52>;
++				};
++
++				usb-port0-dc-dis@52b,0 {
++					reg = <0x52b 0x01>;
++					bits = <0x00 0x04>;
++					phandle = <0x4d>;
++				};
++
++				usb-port1-dc-dis@52b,4 {
++					reg = <0x52b 0x01>;
++					bits = <0x04 0x04>;
++					phandle = <0x50>;
++				};
++
++				usb-port2-dc-dis@52c,0 {
++					reg = <0x52c 0x01>;
++					bits = <0x00 0x04>;
++					phandle = <0x53>;
++				};
++
++				usb_u3_tx_lfps_swing_trim@52c,4 {
++					reg = <0x52c 0x01>;
++					bits = <0x04 0x04>;
++					phandle = <0x9c>;
++				};
++
++				usb-type-c-cal@52d,0 {
++					reg = <0x52d 0x09>;
++					phandle = <0x9d>;
++				};
++
++				emmc_pkg_cal@540,0 {
++					reg = <0x540 0x04>;
++					phandle = <0x9e>;
++				};
++
++				otp_pcie_tx_swing_trim@fcc,0 {
++					reg = <0xfcc 0x01>;
++					bits = <0x00 0x04>;
++					phandle = <0x62>;
++				};
++			};
++
++			dbgprot@17c00 {
++				compatible = "realtek,dbgprot", "syscon";
++				reg = <0x17c00 0x400>;
++				status = "okay";
++				phandle = <0x9f>;
++			};
++
++			syscon@1a000 {
++				compatible = "syscon", "simple-mfd", "realtek,rtd1319d-sysbrg2";
++				reg = <0x1a000 0x1000>;
++				reg-io-width = <0x04>;
++				#address-cells = <0x01>;
++				#size-cells = <0x01>;
++				ranges = <0x00 0x1a000 0x1000>;
++				phandle = <0x35>;
++
++				hwlock@0 {
++					compatible = "realtek,sb2-hwlock";
++					#hwlock-cells = <0x01>;
++					reg = <0x00 0x04>;
++					phandle = <0xa0>;
++				};
++
++				dbg@4 {
++					compatible = "realtek,sysbrg2-inv";
++					reg = <0x04 0x10>;
++					interrupts = <0x00 0x24 0x04>;
++					status = "okay";
++					phandle = <0xa1>;
++				};
++
++				hwlock@62c {
++					compatible = "realtek,sb2-hwlock";
++					#hwlock-cells = <0x01>;
++					reg = <0x62c 0x04>;
++					realtek,lock-id-maps = <0x00 0x00>;
++					phandle = <0x30>;
++				};
++
++				hwlock@630 {
++					compatible = "realtek,sb2-hwlock";
++					#hwlock-cells = <0x01>;
++					reg = <0x630 0x04>;
++					realtek,lock-id-maps = <0x00 0x00>;
++					phandle = <0x36>;
++				};
++
++				hwlock@63c {
++					compatible = "realtek,sb2-hwlock", "realtek,sb2-sem-avlog";
++					#hwlock-cells = <0x01>;
++					reg = <0x63c 0x04>;
++					realtek,lock-id-maps = <0x00 0x00>;
++					phandle = <0xa2>;
++				};
++
++				chip-info@200 {
++					compatible = "realtek,soc-chip";
++					reg = <0x200 0x08>;
++					nvmem-cells = <0x33 0x34>;
++					nvmem-cell-names = "bond_id", "mob_remark";
++					phandle = <0xa3>;
++				};
++
++				acpu-rpmsg {
++					compatible = "realtek,acpu-rpmsg";
++					syscon = <0x35>;
++					interrupts = <0x00 0x21 0x04>;
++					hwlocks = <0x36 0x00>;
++
++					acpu-poll-channel {
++						tx-info = <0x4100000>;
++						rx-info = <0x4100040>;
++						tx-fifo = <0x40ff000>;
++						tx-fifo-size = <0x200>;
++						rx-fifo = <0x40ff400>;
++						rx-fifo-size = <0x200>;
++					};
++
++					acpu-kernel-channel {
++						compatible = "realtek,rpc-kernel-acpu";
++						tx-info = <0x4100a00>;
++						rx-info = <0x4100a40>;
++						tx-fifo = <0x4100200>;
++						tx-fifo-size = <0x200>;
++						rx-fifo = <0x4100400>;
++						rx-fifo-size = <0x200>;
++
++						acpu-kernel-agent {
++							compatible = "realtek,krpc-agent-acpu";
++							phandle = <0x5b>;
++						};
++					};
++
++					acpu-intr-channel {
++						compatible = "realtek,rpc-intr-acpu";
++						tx-info = <0x4100100>;
++						rx-info = <0x4100140>;
++						tx-fifo = <0x40ff200>;
++						tx-fifo-size = <0x200>;
++						rx-fifo = <0x40ff600>;
++						rx-fifo-size = <0x200>;
++					};
++				};
++
++				vcpu-rpmsg {
++					compatible = "realtek,vcpu-rpmsg";
++					syscon = <0x35>;
++					interrupts = <0x00 0x5c 0x04>;
++
++					vcpu-poll-channel {
++						tx-info = <0x4100080>;
++						rx-info = <0x41000c0>;
++						tx-fifo = <0x40ff800>;
++						tx-fifo-size = <0x200>;
++						rx-fifo = <0x40ffc00>;
++						rx-fifo-size = <0x200>;
++					};
++
++					vcpu-kernel-channel {
++						compatible = "realtek,rpc-kernel-vcpu";
++						tx-info = <0x4100a80>;
++						rx-info = <0x4100ac0>;
++						tx-fifo = <0x4100600>;
++						tx-fifo-size = <0x200>;
++						rx-fifo = <0x4100800>;
++						rx-fifo-size = <0x200>;
++
++						vcpu-kernel-agent {
++							compatible = "realtek,krpc-agent-vcpu";
++							phandle = <0x5c>;
++						};
++					};
++
++					vcpu-intr-channel {
++						compatible = "realtek,rpc-intr-vcpu";
++						tx-info = <0x4100180>;
++						rx-info = <0x41001c0>;
++						tx-fifo = <0x40ffa00>;
++						tx-fifo-size = <0x200>;
++						rx-fifo = <0x40ffe00>;
++						rx-fifo-size = <0x200>;
++					};
++				};
++
++				hifi-rpmsg {
++					compatible = "realtek,hifi-rpmsg";
++					syscon = <0x35>;
++					interrupts = <0x00 0x68 0x04>;
++					phandle = <0xa4>;
++
++					hifi-kernel-channel {
++						compatible = "realtek,rpc-kernel-hifi";
++						tx-info = <0x4102700>;
++						rx-info = <0x4102880>;
++						tx-fifo = <0x4102000>;
++						tx-fifo-size = <0x200>;
++						rx-fifo = <0x4102200>;
++						rx-fifo-size = <0x200>;
++
++						hifi-kernel-agent {
++							compatible = "realtek,krpc-agent-hifi";
++							phandle = <0x5d>;
++						};
++					};
++
++					hifi-intr-channel {
++						compatible = "realtek,rpc-intr-hifi";
++						tx-info = <0x4102400>;
++						rx-info = <0x4102580>;
++						tx-fifo = <0x4101a00>;
++						tx-fifo-size = <0x200>;
++						rx-fifo = <0x4101c00>;
++						rx-fifo-size = <0x200>;
++					};
++				};
++			};
++
++			sfc@1a800 {
++				compatible = "realtek,rtd13xxe-sfc";
++				pinctrl-names = "default";
++				pinctrl-0 = <0x37>;
++				reg = <0x1a800 0x50>;
++				status = "disabled";
++				phandle = <0xa5>;
++			};
++
++			syscon@1b000 {
++				compatible = "syscon", "simple-mfd";
++				reg = <0x1b000 0x1000>;
++				reg-io-width = <0x04>;
++				#address-cells = <0x01>;
++				#size-cells = <0x01>;
++				ranges = <0x00 0x1b000 0x1000>;
++				phandle = <0x12>;
++
++				misc_irq_mux {
++					compatible = "realtek,rtd1325-misc-irq-mux";
++					syscon = <0x12>;
++					interrupts-extended = <0x01 0x00 0x28 0x04 0x01 0x00 0x59 0x04 0x01 0x00 0x5a 0x04 0x01 0x00 0x27 0x04>;
++					interrupt-controller;
++					#address-cells = <0x00>;
++					#interrupt-cells = <0x01>;
++					phandle = <0x38>;
++				};
++
++				serial@200 {
++					compatible = "snps,dw-apb-uart";
++					reg = <0x200 0x400>;
++					reg-shift = <0x02>;
++					reg-io-width = <0x04>;
++					interrupts-extended = <0x38 0x03>;
++					pinctrl-names = "default";
++					pinctrl-0 = <0x39>;
++					clock-frequency = <0x19bfcc00>;
++					clock-names = "baudclk", "apb_pclk";
++					clocks = <0x13 0x65 0x13 0x30>;
++					resets = <0x13 0x11c>;
++					status = "okay";
++					phandle = <0xa6>;
++				};
++
++				serial@400 {
++					compatible = "snps,dw-apb-uart";
++					reg = <0x400 0x400>;
++					reg-shift = <0x02>;
++					reg-io-width = <0x04>;
++					interrupts-extended = <0x38 0x08>;
++					clock-frequency = <0x19bfcc00>;
++					clock-names = "baudclk", "apb_pclk";
++					clocks = <0x13 0x65 0x13 0x2f>;
++					resets = <0x13 0x11a>;
++					status = "okay";
++					phandle = <0xa7>;
++				};
++
++				refclk@538 {
++					compatible = "realtek,refclk";
++					reg = <0x538 0x10>;
++					phandle = <0xa8>;
++				};
++
++				rtc@640 {
++					compatible = "realtek,rtd1319d-rtc";
++					reg = <0x640 0x38>;
++					rtc-base-year = <0x7e4>;
++					interrupts-extended = <0x38 0x14>;
++					interrupt-names = "alarm";
++					realtek,ptime-reg = <0x14 0x64c>;
++					status = "okay";
++					phandle = <0xa9>;
++				};
++
++				i2c_4@a00 {
++					compatible = "realtek,i2c";
++					reg = <0xa00 0x100 0x0c 0x100>;
++					interrupt-parent = <0x38>;
++					interrupts = <0x0f>;
++					pinctrl-names = "default";
++					pinctrl-0 = <0x3a>;
++					#address-cells = <0x01>;
++					#size-cells = <0x00>;
++					clocks = <0x13 0x3a>;
++					resets = <0x13 0x402>;
++					status = "okay";
++					phandle = <0xaa>;
++				};
++
++				i2c_5@b00 {
++					compatible = "realtek,i2c";
++					reg = <0xb00 0x100 0x0c 0x100>;
++					interrupt-parent = <0x38>;
++					interrupts = <0x0e>;
++					pinctrl-names = "default";
++					pinctrl-0 = <0x3b>;
++					#address-cells = <0x01>;
++					#size-cells = <0x00>;
++					clocks = <0x13 0x3b>;
++					resets = <0x13 0x404>;
++					clock-frequency = <0x61a80>;
++					status = "disabled";
++					phandle = <0xab>;
++				};
++
++				spi@d00 {
++					compatible = "realtek,rtk-dw-apb-ssi";
++					#address-cells = <0x01>;
++					#size-cells = <0x00>;
++					interrupts-extended = <0x38 0x1b>;
++					reg = <0xd00 0x100 0x300 0x18>;
++					pinctrl-names = "default";
++					pinctrl-0 = <0x3c>;
++					num-chipselect = <0x01>;
++					bus-num = <0x00>;
++					clock-frequency = <0xf424000>;
++					clocks = <0x13 0x03>;
++					resets = <0x13 0x04>;
++					status = "disabled";
++					phandle = <0xac>;
++				};
++			};
++
++			syscon@1c000 {
++				compatible = "syscon", "simple-mfd";
++				reg = <0x1c000 0x1000>;
++				reg-io-width = <0x04>;
++				#address-cells = <0x01>;
++				#size-cells = <0x01>;
++				ranges = <0x00 0x1c000 0x1000>;
++				phandle = <0xad>;
++			};
++
++			syscon@37500 {
++				compatible = "syscon", "simple-mfd";
++				reg = <0x37500 0x10>;
++				reg-io-width = <0x04>;
++				#address-cells = <0x01>;
++				#size-cells = <0x01>;
++				ranges = <0x00 0x37500 0x10>;
++				phandle = <0x3f>;
++			};
++
++			cec@37800 {
++				compatible = "realtek,rtk-cec";
++				reg = <0x37800 0xe0>;
++				interrupts = <0x00 0x1a 0x04>;
++				clocks = <0x1b 0x06 0x1b 0x05 0x1b 0x04>;
++				clock-names = "cbus_osc", "cbus_sys", "cbustx_sys";
++				resets = <0x1b 0x0d 0x1b 0x05>;
++				reset-names = "cbus", "cbustx";
++				nvmem-cells = <0x3d>;
++				nvmem-cell-names = "cec-trim";
++				hdmi-phandle = <0x3e>;
++				realtek,cbuswrap = <0x3f>;
++				status = "okay";
++				phandle = <0xae>;
++			};
++
++			jpeg@3e000 {
++				compatible = "realtek,rtd13xxd-jpeg";
++				reg = <0x3e000 0x1000 0x7000 0x30>;
++				interrupts = <0x00 0x34 0x04>;
++				clocks = <0x13 0x22>;
++				clock-names = "jpeg";
++				resets = <0x13 0x100>;
++				status = "okay";
++				phandle = <0xaf>;
++			};
++
++			ve1@40000 {
++				compatible = "realtek,rtd13xxe-ve1";
++				reg = <0x40000 0xc000>;
++				interrupts = <0x00 0x35 0x04>;
++				power-domains = <0x40>;
++				resets = <0x40 0x13 0x40c 0x13 0x40e 0x13 0x900>;
++				reset-names = "reset", "mmu", "mmu_func", "iso_bist";
++				status = "okay";
++				phandle = <0xb0>;
++			};
++
++			syscon@4d000 {
++				compatible = "syscon", "simple-mfd";
++				reg = <0x4d000 0x800>;
++				reg-io-width = <0x04>;
++				#address-cells = <0x01>;
++				#size-cells = <0x01>;
++				ranges = <0x00 0x4d000 0x800>;
++				phandle = <0xb1>;
++			};
++
++			syscon@4d800 {
++				compatible = "syscon", "simple-mfd";
++				reg = <0x4d800 0x800>;
++				reg-io-width = <0x04>;
++				#address-cells = <0x01>;
++				#size-cells = <0x01>;
++				ranges = <0x00 0x4d800 0x800>;
++				phandle = <0x67>;
++
++				clk-det@10 {
++					compatible = "realtek,clk-det";
++					reg = <0x10 0x04>;
++					realtek,clk-det-type = <0x02>;
++					#clock-cells = <0x00>;
++					clock-output-names = "ref_hdmitx_plltmds";
++					clocks = <0x13 0x4a>;
++				};
++
++				clk-det@18 {
++					compatible = "realtek,clk-det";
++					reg = <0x18 0x04>;
++					realtek,clk-det-type = <0x02>;
++					#clock-cells = <0x00>;
++					clock-output-names = "ref_hdmitx_pllpixel";
++					clocks = <0x13 0x4a>;
++				};
++
++				clk-det@20 {
++					compatible = "realtek,clk-det";
++					reg = <0x20 0x04>;
++					realtek,clk-det-type = <0x02>;
++					#clock-cells = <0x00>;
++					clock-output-names = "ref_hdmitx_frl";
++					clocks = <0x13 0x4a>;
++				};
++
++				clk-det@28 {
++					compatible = "realtek,clk-det";
++					reg = <0x28 0x04>;
++					realtek,clk-det-type = <0x02>;
++					#clock-cells = <0x00>;
++					clock-output-names = "ref_hdmitx_frl_audio";
++					clocks = <0x13 0x4a>;
++				};
++
++				clk-det@30 {
++					compatible = "realtek,clk-det";
++					reg = <0x30 0x04>;
++					realtek,clk-det-type = <0x02>;
++					#clock-cells = <0x00>;
++					clock-output-names = "ref_hdmitx_ckrd";
++					clocks = <0x13 0x4a>;
++				};
++			};
++
++			pinctrl@4e000 {
++				compatible = "realtek,rtd13xxe-pinctrl", "syscon";
++				reg = <0x4e000 0x200>;
++				reg-io-width = <0x04>;
++				#address-cells = <0x01>;
++				#size-cells = <0x01>;
++				#gpio-range-cells = <0x03>;
++				ranges = <0x00 0x4e000 0x200>;
++				pinctrl-names = "default";
++				pinctrl-0 = <0x41>;
++				phandle = <0x16>;
++
++				sd-pins {
++					pins = "gpio_32", "gpio_33", "hif_data", "hif_en", "hif_rdy", "hif_clk";
++					function = "sd";
++					phandle = <0x42>;
++				};
++
++				sd-pins-vsel-3v3 {
++					phandle = <0x43>;
++
++					mux {
++						pins = "gpio_32", "gpio_33", "hif_data", "hif_en", "hif_rdy", "hif_clk";
++						function = "sd";
++					};
++
++					conf {
++						pins = "gpio_32", "gpio_33", "hif_data", "hif_en", "hif_rdy", "hif_clk";
++						power-source = <0x01>;
++					};
++				};
++
++				sd-pins-vsel-1v8 {
++					phandle = <0x44>;
++
++					mux {
++						pins = "gpio_32", "gpio_33", "hif_data", "hif_en", "hif_rdy", "hif_clk";
++						function = "sd";
++					};
++
++					conf {
++						pins = "gpio_32", "gpio_33", "hif_data", "hif_en", "hif_rdy", "hif_clk";
++						power-source = <0x00>;
++					};
++				};
++
++				sd-pins-3v3-drv {
++					phandle = <0x45>;
++
++					mux {
++						pins = "gpio_32", "gpio_33", "hif_data", "hif_en", "hif_rdy", "hif_clk";
++						function = "sd";
++					};
++
++					conf {
++						pins = "gpio_32", "gpio_33", "hif_data", "hif_en", "hif_rdy", "hif_clk";
++						realtek,pdrive = <0x00>;
++						realtek,ndrive = <0x00>;
++					};
++				};
++
++				sd-pins-1v8-drv {
++					phandle = <0x46>;
++
++					mux {
++						pins = "gpio_32", "gpio_33", "hif_data", "hif_en", "hif_rdy", "hif_clk";
++						function = "sd";
++					};
++
++					conf {
++						pins = "gpio_32", "gpio_33", "hif_data", "hif_en", "hif_rdy", "hif_clk";
++						realtek,pdrive = <0x04>;
++						realtek,ndrive = <0x04>;
++					};
++				};
++
++				sd_pins_pud_cfg {
++					phandle = <0x47>;
++
++					mux {
++						pins = "gpio_32", "gpio_33", "hif_data", "hif_en", "hif_rdy", "hif_clk";
++						function = "sd";
++					};
++
++					conf-pull-disable {
++						pins = "gpio_33";
++						bias-disable;
++					};
++
++					conf-pull-up {
++						pins = "hif_en";
++						bias-pull-up = <0x01>;
++					};
++				};
++
++				uart0_pins {
++					pins = "ur0_rx", "ur0_tx";
++					function = "uart0";
++					phandle = <0xb2>;
++				};
++
++				uart1_pins {
++					pins = "gpio_8", "gpio_9";
++					function = "uart1";
++					phandle = <0x39>;
++				};
++
++				uart2_pins_0 {
++					pins = "ur2_loc", "gpio_18", "gpio_19";
++					function = "uart2_loc0";
++					phandle = <0xb3>;
++				};
++
++				uart2_pins_1 {
++					pins = "ur2_loc", "gpio_26", "gpio_27";
++					function = "uart2_loc1";
++					phandle = <0xb4>;
++				};
++
++				i2c_pins_0 {
++					pins = "gpio_12", "gpio_13";
++					function = "i2c0";
++					drive-strength = <0x04>;
++					phandle = <0xb5>;
++				};
++
++				i2c_pins_0_HS {
++					pins = "gpio_12", "gpio_13";
++					function = "i2c0";
++					drive-strength = <0x08>;
++					phandle = <0x1d>;
++				};
++
++				i2c_pins_1 {
++					pins = "gpio_16", "gpio_17";
++					function = "i2c1";
++					drive-strength = <0x08>;
++					bias-pull-up = <0x01>;
++					phandle = <0x1e>;
++				};
++
++				i2c_pins_1_gpio {
++					pins = "gpio_16", "gpio_17";
++					function = "gpio";
++					phandle = <0x1f>;
++				};
++
++				i2c_pins_4 {
++					pins = "gpio_34", "gpio_35";
++					function = "i2c4";
++					phandle = <0x3a>;
++				};
++
++				i2c_pins_5 {
++					pins = "gpio_29", "gpio_46";
++					function = "i2c5";
++					phandle = <0x3b>;
++				};
++
++				spi-pins-enable {
++					pins = "sf_en";
++					function = "sf_enable";
++					phandle = <0xb6>;
++				};
++
++				gspi_pins_0 {
++					pins = "gspi_loc", "gpio_18", "gpio_19", "gpio_20", "gpio_31";
++					function = "gspi_loc0";
++					phandle = <0x3c>;
++				};
++
++				gspi_pins_1 {
++					pins = "gspi_loc", "gpio_8", "gpio_9", "gpio_10", "gpio_11";
++					function = "gspi_loc1";
++					phandle = <0xb7>;
++				};
++
++				ir_rx_pins {
++					pins = "ir_rx";
++					function = "ir_rx";
++					phandle = <0x1a>;
++				};
++
++				spdif_pins {
++					pins = "gpio_50";
++					function = "spdif";
++					phandle = <0x5e>;
++				};
++
++				ai_loc0_pins {
++					pins = "gpio_57", "gpio_58", "gpio_59", "gpio_60", "gpio_61", "gpio_62", "gpio_1", "ai_loc";
++					function = "ai_loc0";
++					phandle = <0xb8>;
++				};
++
++				ai-loc0-6pins {
++					pins = "gpio_57", "gpio_58", "gpio_59", "gpio_60", "gpio_61", "gpio_62", "ai_loc";
++					function = "ai_loc0";
++					phandle = <0x5f>;
++				};
++
++				ai_loc1_pins {
++					pins = "gpio_32", "gpio_33", "gpio_34", "hif_data", "hif_en", "hif_rdy", "hif_clk", "ai_loc";
++					function = "ai_loc1";
++					phandle = <0xb9>;
++				};
++
++				i2s_loopback_pins {
++					pins = "gpio_66", "gpio_67", "gpio_68", "gpio_69", "gpio_70", "gpio_71", "gpio_72";
++					function = "ao";
++					phandle = <0xba>;
++				};
++
++				dmic_loc0_pins {
++					pins = "dmic_loc", "gpio_57", "gpio_58", "gpio_59", "gpio_60", "gpio_61", "gpio_62", "gpio_1", "gpio_6";
++					function = "dmic_loc0";
++					phandle = <0xbb>;
++				};
++
++				dmic_loc1_pins {
++					pins = "dmic_loc", "gpio_32", "gpio_33", "gpio_34", "gpio_35", "hif_data", "hif_en", "hif_rdy", "hif_clk";
++					function = "dmic_loc1";
++					phandle = <0xbc>;
++				};
++
++				tdm_loc0_pins {
++					pins = "tdm_ai_loc", "gpio_57", "gpio_58", "gpio_59", "gpio_60";
++					function = "tdm_ai_loc0";
++					phandle = <0xbd>;
++				};
++
++				tdm_loc1_pins {
++					pins = "tdm_ai_loc", "hif_data", "hif_en", "hif_rdy", "hif_clk";
++					function = "tdm_ai_loc1";
++					phandle = <0xbe>;
++				};
++
++				etn_led_pins {
++					pins = "gpio_14", "gpio_15";
++					function = "etn_led";
++					phandle = <0x31>;
++				};
++
++				pcie_clk_pins_1 {
++					pins = "gpio_25";
++					function = "pcie1";
++					bias-disable;
++					input-schmitt-enable;
++					phandle = <0x55>;
++				};
++
++				scpu_ejtag_pins_loc_0 {
++					pins = "gpio_68", "gpio_69", "gpio_70", "gpio_71", "gpio_72", "ejtag_scpu_loc";
++					function = "scpu_ejtag_loc0";
++					phandle = <0xbf>;
++				};
++
++				scpu_ejtag_pins_loc_1 {
++					pins = "gpio_32", "gpio_33", "hif_data", "hif_en", "hif_clk", "ejtag_scpu_loc";
++					function = "scpu_ejtag_loc1";
++					phandle = <0xc0>;
++				};
++
++				scpu_ejtag_pins_loc_2 {
++					pins = "gpio_57", "gpio_58", "gpio_59", "gpio_60", "gpio_61", "ejtag_scpu_loc";
++					function = "scpu_ejtag_loc2";
++					phandle = <0xc1>;
++				};
++
++				scpu_ejtag_pins_disable {
++					pins = "ejtag_scpu_loc";
++					function = "scpu_ejtag_disable";
++					phandle = <0x41>;
++				};
++
++				acpu_ejtag_pins_loc_0 {
++					pins = "gpio_68", "gpio_69", "gpio_70", "gpio_71", "gpio_72", "ejtag_acpu_loc";
++					function = "acpu_ejtag_loc0";
++					phandle = <0xc2>;
++				};
++
++				acpu_ejtag_pins_loc_1 {
++					pins = "gpio_32", "gpio_33", "hif_data", "hif_en", "hif_clk", "ejtag_acpu_loc";
++					function = "acpu_ejtag_loc1";
++					phandle = <0xc3>;
++				};
++
++				acpu_ejtag_pins_loc_2 {
++					pins = "gpio_57", "gpio_58", "gpio_59", "gpio_60", "gpio_61", "ejtag_acpu_loc";
++					function = "acpu_ejtag_loc2";
++					phandle = <0xc4>;
++				};
++
++				acpu_ejtag_pins_disable {
++					pins = "ejtag_acpu_loc";
++					function = "acpu_ejtag_disable";
++					phandle = <0xc5>;
++				};
++
++				avpu_ejtag_pins_loc_0 {
++					pins = "gpio_68", "gpio_69", "gpio_70", "gpio_71", "gpio_72", "ejtag_vcpu_loc";
++					function = "vcpu_ejtag_loc0";
++					phandle = <0xc6>;
++				};
++
++				vcpu_ejtag_pins_loc_1 {
++					pins = "gpio_32", "gpio_33", "hif_data", "hif_en", "hif_clk", "ejtag_vcpu_loc";
++					function = "vcpu_ejtag_loc1";
++					phandle = <0xc7>;
++				};
++
++				vcpu_ejtag_pins_loc_2 {
++					pins = "gpio_57", "gpio_58", "gpio_59", "gpio_60", "gpio_61", "ejtag_vcpu_loc";
++					function = "vcpu_ejtag_loc2";
++					phandle = <0xc8>;
++				};
++
++				vcpu_ejtag_pins_disable {
++					pins = "ejtag_vcpu_loc";
++					function = "vcpu_ejtag_disable";
++					phandle = <0xc9>;
++				};
++
++				dc_fan_sensor_pins {
++					pins = "gpio_47";
++					function = "dc_fan";
++					phandle = <0xca>;
++				};
++
++				pwm0_1_pins {
++					pins = "gpio_20";
++					function = "pwm0_loc1";
++					phandle = <0xcb>;
++				};
++
++				pwm0_0_pins {
++					pins = "gpio_26";
++					function = "pwm0_loc0";
++					phandle = <0x20>;
++				};
++
++				pwm1_1_pins {
++					pins = "gpio_29";
++					function = "pwm1_loc1";
++					phandle = <0x21>;
++				};
++
++				pwm1_0_pins {
++					pins = "gpio_27";
++					function = "pwm1_loc0";
++					phandle = <0x19>;
++				};
++
++				pwm2_1_pins {
++					pins = "gpio_30";
++					function = "pwm2_loc1";
++					phandle = <0xcc>;
++				};
++
++				pwm2_0_pins {
++					pins = "gpio_28";
++					function = "pwm2_loc0";
++					phandle = <0x6a>;
++				};
++
++				pwm3_1_pins {
++					pins = "gpio_31";
++					function = "pwm3_loc1";
++					phandle = <0xcd>;
++				};
++
++				pwm3_0_pins {
++					pins = "gpio_47";
++					function = "pwm3_loc0";
++					phandle = <0xce>;
++				};
++
++				usb_cc1_pins {
++					pins = "usb_cc1";
++					function = "usb_cc1";
++					phandle = <0xcf>;
++				};
++
++				usb_cc2_pins {
++					pins = "usb_cc2";
++					function = "usb_cc2";
++					phandle = <0xd0>;
++				};
++
++				sfc_pins {
++					pins = "gpio_78", "gpio_79", "gpio_80", "gpio_81";
++					function = "spi";
++					phandle = <0x37>;
++				};
++
++				nf_pins {
++					pins = "emmc_rst_n", "emmc_clk", "emmc_cmd", "emmc_data_0", "emmc_data_1", "emmc_data_2", "emmc_data_3", "emmc_data_4", "emmc_data_5", "emmc_data_6", "emmc_data_7", "gpio_78", "gpio_79", "gpio_80", "gpio_81";
++					function = "nf";
++					phandle = <0x24>;
++				};
++
++				emmc_pins {
++					pins = "emmc_rst", "emmc_dd_sb", "emmc_clk", "emmc_cmd", "emmc_data_0", "emmc_data_1", "emmc_data_2", "emmc_data_3", "emmc_data_4", "emmc_data_5", "emmc_data_6", "emmc_data_7";
++					function = "emmc";
++					phandle = <0xd1>;
++				};
++
++				emmc_pins_sdr50 {
++					phandle = <0x27>;
++
++					pinconf1 {
++						pins = "emmc_clk", "emmc_cmd", "emmc_data_0", "emmc_data_1", "emmc_data_2", "emmc_data_3", "emmc_data_4", "emmc_data_5", "emmc_data_6", "emmc_data_7";
++						function = "emmc";
++						realtek,drive-strength-p = <0x00>;
++						realtek,drive-strength-n = <0x00>;
++					};
++
++					pinconf2 {
++						pins = "emmc_dd_sb";
++						input-schmitt-enable;
++					};
++				};
++
++				emmc_pins_ddr50 {
++					pins = "emmc_clk", "emmc_cmd", "emmc_data_0", "emmc_data_1", "emmc_data_2", "emmc_data_3", "emmc_data_4", "emmc_data_5", "emmc_data_6", "emmc_data_7";
++					function = "emmc";
++					realtek,drive-strength-p = <0x00>;
++					realtek,drive-strength-n = <0x00>;
++					phandle = <0x28>;
++				};
++
++				emmc_pins_hs200 {
++					pins = "emmc_clk", "emmc_cmd", "emmc_data_0", "emmc_data_1", "emmc_data_2", "emmc_data_3", "emmc_data_4", "emmc_data_5", "emmc_data_6", "emmc_data_7";
++					function = "emmc";
++					realtek,drive-strength-p = <0x02>;
++					realtek,drive-strength-n = <0x02>;
++					phandle = <0x29>;
++				};
++
++				emmc_pins_hs400 {
++					pins = "emmc_clk", "emmc_cmd", "emmc_data_0", "emmc_data_1", "emmc_data_2", "emmc_data_3", "emmc_data_4", "emmc_data_5", "emmc_data_6", "emmc_data_7";
++					function = "emmc";
++					realtek,drive-strength-p = <0x04>;
++					realtek,drive-strength-n = <0x04>;
++					phandle = <0x2a>;
++				};
++
++				emmc_pins_tune0 {
++					pins = "emmc_clk", "emmc_cmd", "emmc_data_0", "emmc_data_1", "emmc_data_2", "emmc_data_3", "emmc_data_4", "emmc_data_5", "emmc_data_6", "emmc_data_7";
++					function = "emmc";
++					realtek,drive-strength-p = <0x00>;
++					realtek,drive-strength-n = <0x00>;
++					phandle = <0x2b>;
++				};
++
++				emmc_pins_tune1 {
++					pins = "emmc_clk", "emmc_cmd", "emmc_data_0", "emmc_data_1", "emmc_data_2", "emmc_data_3", "emmc_data_4", "emmc_data_5", "emmc_data_6", "emmc_data_7";
++					function = "emmc";
++					realtek,drive-strength-p = <0x01>;
++					realtek,drive-strength-n = <0x01>;
++					phandle = <0x2c>;
++				};
++
++				emmc_pins_tune2 {
++					pins = "emmc_clk", "emmc_cmd", "emmc_data_0", "emmc_data_1", "emmc_data_2", "emmc_data_3", "emmc_data_4", "emmc_data_5", "emmc_data_6", "emmc_data_7";
++					function = "emmc";
++					realtek,drive-strength-p = <0x02>;
++					realtek,drive-strength-n = <0x02>;
++					phandle = <0x2d>;
++				};
++
++				emmc_pins_tune3 {
++					pins = "emmc_cmd", "emmc_data_0", "emmc_data_1", "emmc_data_2", "emmc_data_3", "emmc_data_4", "emmc_data_5", "emmc_data_6", "emmc_data_7";
++					function = "emmc";
++					realtek,drive-strength-p = <0x03>;
++					realtek,drive-strength-n = <0x03>;
++					phandle = <0x2e>;
++				};
++
++				emmc_pins_tune4 {
++					pins = "emmc_clk", "emmc_cmd", "emmc_data_0", "emmc_data_1", "emmc_data_2", "emmc_data_3", "emmc_data_4", "emmc_data_5", "emmc_data_6", "emmc_data_7";
++					function = "emmc";
++					realtek,drive-strength-p = <0x07>;
++					realtek,drive-strength-n = <0x07>;
++					phandle = <0x2f>;
++				};
++
++				spdif-optical-loc0-pin {
++					pins = "gpio_20", "spdif_loc";
++					function = "spdif_optical_loc0";
++					phandle = <0xd2>;
++				};
++
++				spdif-optical-loc1-pin {
++					pins = "gpio_6", "spdif_loc";
++					function = "spdif_optical_loc1";
++					phandle = <0x60>;
++				};
++
++				uart1-conf-1v8 {
++					pins = "gpio_8", "gpio_9", "gpio_10", "gpio_11";
++					power-source = <0x00>;
++					phandle = <0xd3>;
++				};
++
++				uart1-conf-3v3 {
++					pins = "gpio_8", "gpio_9", "gpio_10", "gpio_11";
++					power-source = <0x01>;
++					phandle = <0xd4>;
++				};
++			};
++
++			syscon@4f000 {
++				compatible = "syscon", "simple-mfd";
++				reg = <0x4f000 0x1000>;
++				#address-cells = <0x01>;
++				#size-cells = <0x01>;
++				ranges = <0x00 0x4f000 0x1000>;
++				phandle = <0x25>;
++			};
++
++			sdhci@120c00 {
++				compatible = "realtek,rtd13xxe-sdhci";
++				reg = <0x120c00 0x100 0x120a00 0x100 0x120d00 0x100>;
++				realtek,crt = <0x23>;
++				realtek,iso = <0x14>;
++				realtek,pinctrl = <0x16>;
++				interrupts = <0x00 0x2c 0x04>;
++				sd-power-gpios = <0x17 0x1e 0x00>;
++				wifi-rst-gpios = <0x17 0x13 0x00>;
++				wp-gpios = <0x17 0x22 0x10>;
++				cd-gpios = <0x17 0x23 0x10>;
++				pinctrl-names = "default", "sd-vsel-3v3", "sd-vsel-1v8", "sd-3v3-drv", "sd-1v8-drv", "sd-pud-cfg";
++				pinctrl-0 = <0x42>;
++				pinctrl-1 = <0x43>;
++				pinctrl-2 = <0x44>;
++				pinctrl-3 = <0x45>;
++				pinctrl-4 = <0x46>;
++				pinctrl-5 = <0x47>;
++				clocks = <0x13 0x17 0x13 0x1c>;
++				clock-names = "sd", "sd_ip";
++				resets = <0x13 0x102>;
++				status = "okay";
++				bus-width = <0x04>;
++				cap-sd-highspeed;
++				cap-mmc-highspeed;
++				sd-uhs-sdr12;
++				sd-uhs-sdr25;
++				sd-uhs-sdr50;
++				sd-uhs-sdr104;
++				keep-power-in-suspend;
++				non-removable;
++				phandle = <0xd5>;
++			};
++
++			syscon@130000 {
++				compatible = "syscon", "simple-mfd", "realtek,rtd1319d-scpu-wrapper";
++				reg = <0x130000 0x10000>;
++				reg-io-width = <0x04>;
++				#address-cells = <0x01>;
++				#size-cells = <0x01>;
++				ranges = <0x00 0x130000 0x10000>;
++				phandle = <0x48>;
++
++				clk-det@700 {
++					compatible = "realtek,clk-det";
++					reg = <0x700 0x0c>;
++					realtek,clk-det-type = <0x01>;
++					#clock-cells = <0x00>;
++					clock-output-names = "ref_pll_scpu";
++				};
++
++				thermal-sensor@b00 {
++					compatible = "realtek,rtd1315e-thermal-sensor";
++					reg = <0xb00 0x48>;
++					realtek,scpu-wrapper = <0x48>;
++					#thermal-sensor-cells = <0x00>;
++					status = "okay";
++					phandle = <0x58>;
++				};
++
++				fss@b70 {
++					compatible = "realtek,rtd1319d-fss";
++					reg = <0xb70 0x2c 0x2300 0x28>;
++					status = "disabled";
++					phandle = <0xd6>;
++				};
++			};
++
++			gpu@200000 {
++				compatible = "realtek,rtd1325-mali", "arm,mali-bifrost";
++				reg = <0x200000 0x4000>;
++				interrupts = <0x00 0x4c 0x04 0x00 0x4d 0x04 0x00 0x4b 0x04>;
++				interrupt-names = "job", "mmu", "gpu";
++				clocks = <0x13 0x09>;
++				resets = <0x13 0x700 0x13 0x90c>;
++				reset-names = "core", "bist";
++				power-domains = <0x49>;
++				assigned-clocks = <0x13 0x66>;
++				assigned-clock-rates = <0x17d78400>;
++				dynamic-power-coefficient = <0x4dd>;
++				#cooling-cells = <0x02>;
++				status = "okay";
++				operating-points-v2 = <0x4a>;
++				mali-supply = <0x4b>;
++				phandle = <0x5a>;
++
++				opp-table-gpu {
++					compatible = "operating-points-v2", "operating-points-v2-mali";
++					phandle = <0x4a>;
++
++					opp-400000000 {
++						opp-hz = <0x00 0x17d78400>;
++						opp-hz-real = <0x00 0x17d78400>;
++						opp-microvolt = "", "\f5";
++						opp-suspend;
++					};
++
++					opp-500000000 {
++						opp-hz = <0x00 0x1dcd6500>;
++						opp-hz-real = <0x00 0x1dcd6500>;
++						opp-microvolt = "", "\f5";
++					};
++
++					opp-580500000 {
++						opp-hz = <0x00 0x2299ba20>;
++						opp-hz-real = <0x00 0x2299ba20>;
++						opp-microvolt = "", "\f5";
++					};
++				};
++			};
++
++			rtk-usb-manager@7088 {
++				compatible = "realtek,usb-manager";
++				reg = <0x7088 0x10>;
++				#address-cells = <0x01>;
++				#size-cells = <0x01>;
++				ranges;
++				clocks = <0x1b 0x10>;
++				clock-names = "usb";
++				resets = <0x1b 0x13>;
++				reset-names = "usb";
++				status = "okay";
++				phandle = <0xd8>;
++
++				usb-phy@13214 {
++					compatible = "realtek,rtd1315e-usb2phy";
++					reg = <0x13214 0x04 0x28280 0x04>;
++					#phy-cells = <0x00>;
++					nvmem-cells = <0x4c 0x4d>;
++					nvmem-cell-names = "usb-dc-cal", "usb-dc-dis";
++					resets = <0x1b 0x10>;
++					reset-names = "u2phy";
++					status = "okay";
++					phandle = <0x4e>;
++				};
++
++				usb-port0@13200 {
++					compatible = "realtek,rtd1315e-dwc3", "realtek,rtd-dwc3";
++					reg = <0x13200 0x140 0x13360 0x04>;
++					#address-cells = <0x01>;
++					#size-cells = <0x01>;
++					ranges;
++					status = "okay";
++					clocks = <0x1b 0x0d>;
++					clock-names = "usb-mac";
++					resets = <0x1b 0x0e>;
++					reset-names = "usb-mac";
++					realtek,power-gpio = <0x17 0x30 0x01>;
++					phandle = <0xd9>;
++
++					dwc3@20000 {
++						compatible = "snps,dwc3";
++						reg = <0x20000 0x9000>;
++						interrupts = <0x00 0x5f 0x04>;
++						usb-phy = <0x4e>;
++						phys = <0x4e>;
++						phy-names = "usb2-phy";
++						dr_mode = "host";
++						snps,parkmode-disable-hs-quirk;
++					};
++				};
++
++				usb-phy@13c14 {
++					compatible = "realtek,rtd1315e-usb2phy";
++					reg = <0x13c14 0x04 0x31280 0x04>;
++					#phy-cells = <0x00>;
++					nvmem-cells = <0x4f 0x50>;
++					nvmem-cell-names = "usb-dc-cal", "usb-dc-dis";
++					resets = <0x1b 0x11>;
++					reset-names = "u2phy";
++					status = "okay";
++					phandle = <0x51>;
++				};
++
++				usb-port1@13c00 {
++					compatible = "realtek,rtd1315e-dwc3", "realtek,rtd-dwc3";
++					reg = <0x13c00 0x140 0x13d60 0x04>;
++					#address-cells = <0x01>;
++					#size-cells = <0x01>;
++					ranges;
++					status = "okay";
++					clocks = <0x1b 0x0e>;
++					clock-names = "usb-mac";
++					resets = <0x1b 0x0f>;
++					reset-names = "usb-mac";
++					realtek,power-gpio = <0x17 0x30 0x01>;
++					phandle = <0xda>;
++
++					dwc3@29000 {
++						compatible = "snps,dwc3";
++						reg = <0x29000 0x9000>;
++						interrupts = <0x00 0x15 0x04>;
++						usb-phy = <0x51>;
++						phys = <0x51>;
++						phy-names = "usb2-phy";
++						dr_mode = "host";
++						snps,parkmode-disable-hs-quirk;
++					};
++				};
++
++				usb-phy@13e14 {
++					compatible = "realtek,rtd1315e-usb2phy";
++					reg = <0x13e14 0x04 0x58280 0x04>;
++					#phy-cells = <0x00>;
++					nvmem-cells = <0x52 0x53>;
++					nvmem-cell-names = "usb-dc-cal", "usb-dc-dis";
++					resets = <0x1b 0x12>;
++					reset-names = "u2phy";
++					realtek,driving-level = <0x18>;
++					status = "okay";
++					phandle = <0x54>;
++				};
++
++				usb-port2@13e00 {
++					compatible = "realtek,rtd1315e-dwc3", "realtek,rtd-dwc3";
++					reg = <0x13e00 0x140 0x13f60 0x04>;
++					#address-cells = <0x01>;
++					#size-cells = <0x01>;
++					ranges;
++					clocks = <0x1b 0x0f>;
++					clock-names = "usb-mac";
++					resets = <0x1b 0x15>;
++					reset-names = "usb-mac";
++					usb3-trb-cache-size = <0x20>;
++					status = "okay";
++					phandle = <0xdb>;
++
++					dwc3@50000 {
++						compatible = "snps,dwc3";
++						reg = <0x50000 0x9000>;
++						interrupts = <0x00 0x5e 0x04>;
++						usb-phy = <0x54>;
++						phys = <0x54>;
++						phy-names = "usb2-phy";
++						dr_mode = "otg";
++						usb-role-switch;
++						role-switch-default-mode = "host";
++						snps,dis_u2_susphy_quirk;
++						snps,parkmode-disable-hs-quirk;
++					};
++				};
++			};
++
++			rtk-ddrc-pmu@94000 {
++				compatible = "realtek,rtk-13xxd-ddrc-pmu";
++				reg = <0x94000 0x400>;
++				interrupts = <0x00 0x49 0x04>;
++				status = "disabled";
++				overflow = <0x01>;
++				phandle = <0xdc>;
++			};
++
++			rtk-ddrc-tfc-pmu@94400 {
++				compatible = "realtek,rtk-13xxd-ddrc-tfc-pmu";
++				reg = <0x94400 0x200>;
++				interrupts = <0x00 0x49 0x04>;
++				status = "disabled";
++				overflow = <0x01>;
++				phandle = <0xdd>;
++			};
++
++			rtk-rbus-pmu@1af00 {
++				compatible = "realtek,rtk-13xxd-rbus-pmu";
++				reg = <0x1af00 0x80>;
++				interrupts = <0x00 0x24 0x04>;
++				status = "disabled";
++				overflow = <0x01>;
++				phandle = <0xde>;
++			};
++
++			rxi316-pmu@92000 {
++				compatible = "realtek,rxi316-pmu";
++				reg = <0x92000 0x1000>;
++				status = "disabled";
++				phandle = <0xdf>;
++			};
++
++			syscon@129000 {
++				compatible = "realtek,isosys", "simple-bus", "syscon";
++				reg = <0x129000 0x1000>;
++				ranges = <0x00 0x129000 0x1000>;
++				#address-cells = <0x01>;
++				#size-cells = <0x01>;
++				phandle = <0xe0>;
++
++				power-controller@0 {
++					compatible = "realtek,rtd1315e-gpc";
++					#power-domain-cells = <0x00>;
++					#reset-cells = <0x00>;
++					reg = <0x00 0x20 0x20 0x04>;
++					reg-names = "ctl", "ctl8";
++					clocks = <0x13 0x0a>;
++					resets = <0x13 0x41e 0x13 0x906>;
++					reset-names = "reset", "bist";
++					label = "ve1";
++					assigned-clocks = <0x13 0x6a>;
++					assigned-clock-parents = <0x13 0x68>;
++					assigned-clock-rates = <0x1f61c0a0>;
++					phandle = <0x40>;
++				};
++
++				power-controller@90 {
++					compatible = "realtek,rtd1315e-gpc";
++					#power-domain-cells = <0x00>;
++					reg = <0x90 0x20 0xb0 0x04>;
++					reg-names = "ctl", "ctl8";
++					label = "gpu";
++					phandle = <0x49>;
++				};
++
++				power-controller@200 {
++					compatible = "realtek,rtd1315e-gpc";
++					#power-domain-cells = <0x00>;
++					#reset-cells = <0x00>;
++					reg = <0x200 0x20 0x220 0x04>;
++					reg-names = "ctl", "ctl8";
++					clocks = <0x13 0x3d>;
++					label = "ve3";
++					phandle = <0xe1>;
++				};
++
++				clock-controller@3f0 {
++					compatible = "realtek,rtd1315e-isosys-clk";
++					reg = <0x3f0 0x0c>;
++					#clock-cells = <0x01>;
++					phandle = <0x15>;
++				};
++			};
++
++			pcie@a0000 {
++				compatible = "realtek,rtd13xxd-pcie-slot1", "syscon";
++				reg = <0xa0000 0x1000 0xa1000 0x1000>;
++				syscon = <0x25>;
++				syscon-scpu-wrapper = <0x48>;
++				interrupt-names = "rtk-pcie1-intr";
++				#interrupt-cells = <0x01>;
++				interrupts = <0x00 0x3e 0x04>;
++				pinctrl-names = "default";
++				pinctrl-0 = <0x55>;
++				bus-range = <0x00 0xff>;
++				linux,pci-domain = <0x00>;
++				device_type = "pci";
++				perst-gpios = <0x17 0x50 0x00>;
++				#size-cells = <0x02>;
++				#address-cells = <0x03>;
++				num-lanes = <0x01>;
++				phys = <0x56>;
++				speed-mode = <0x01>;
++				debug-mode = <0x00>;
++				aspm = <0x00>;
++				nvmem-cells = <0x57>;
++				nvmem-cell-names = "ca-type";
++				ranges = <0x2000000 0x00 0xa0000000 0xa0000000 0x00 0x300000 0x1000000 0x00 0x40000 0x10040000 0x00 0x10000>;
++				resets = <0x13 0x314 0x13 0x316 0x13 0x318 0x13 0x31a 0x13 0x310>;
++				reset-names = "rstn", "core", "power", "nonstitch", "stitch";
++				clocks = <0x13 0x39>;
++				status = "okay";
++				phandle = <0x61>;
++			};
++		};
++
++		interrupt-controller@ff100000 {
++			compatible = "arm,gic-v3";
++			#address-cells = <0x01>;
++			#size-cells = <0x01>;
++			reg = <0xff100000 0x10000 0xff140000 0x80000>;
++			interrupts = <0x01 0x09 0x04>;
++			interrupt-controller;
++			#interrupt-cells = <0x03>;
++			phandle = <0x01>;
++		};
++	};
++
++	rtk_smcc {
++		compatible = "realtek,rtk-smcc";
++		status = "okay";
++		phandle = <0xe2>;
++	};
++
++	vcc1v8 {
++		compatible = "regulator-fixed";
++		regulator-name = "vcc1v8";
++		regulator-min-microvolt = <0x1b7740>;
++		regulator-max-microvolt = <0x1b7740>;
++		phandle = <0x26>;
++	};
++
++	cpu-dvfs {
++		fss-opp-updated = <0x00>;
++		fss-volt-correct = <0x61a8>;
++		fss-volt-step = <0x61a8>;
++		fss-volt-min = "", "\f5";
++		fss-volt-max = <0x10c8e0>;
++		bsv-opp-updated = <0x01>;
++		bsv-volt-correct = <0x1e848 0x2191c 0x249f0>;
++		bsv-volt-step = <0x61a8>;
++		bsv-volt-min = "", "\f5";
++		bsv-volt-max = <0x10980c>;
++		phandle = <0xe3>;
++
++		opp-table-cpu {
++			compatible = "operating-points-v2";
++			opp-shared;
++			phandle = <0x06>;
++
++			opp-800000000 {
++				opp-hz = <0x00 0x2faf0800>;
++				opp-microvolt = "", "\f5";
++				opp-microvolt-bsv = "", "\f5";
++				opp-microvolt-fss = <0x00>;
++				clock-latency-ns = <0x249f0>;
++				status = "okay";
++				phandle = <0xe4>;
++			};
++
++			opp-900000000 {
++				opp-hz = <0x00 0x35a4e900>;
++				opp-microvolt = "", "\f5";
++				opp-microvolt-bsv = "", "\f5";
++				opp-microvolt-fss = <0x00>;
++				clock-latency-ns = <0x249f0>;
++				status = "okay";
++				phandle = <0xe5>;
++			};
++
++			opp-1000000000 {
++				opp-hz = <0x00 0x3b9aca00>;
++				opp-microvolt = "", "\f5";
++				opp-microvolt-bsv = "", "\f5";
++				opp-microvolt-fss = <0x00>;
++				clock-latency-ns = <0x249f0>;
++				status = "okay";
++				phandle = <0xe6>;
++			};
++
++			opp-1100000000 {
++				opp-hz = <0x00 0x4190ab00>;
++				opp-microvolt = <0xc96a8>;
++				opp-microvolt-fss = <0x00>;
++				opp-microvolt-bsv = <0xc96a8>;
++				clock-latency-ns = <0x249f0>;
++				status = "okay";
++				phandle = <0xe7>;
++			};
++
++			opp-1200000000 {
++				opp-hz = <0x00 0x47868c00>;
++				opp-microvolt = <0xcf850>;
++				opp-microvolt-fss = <0x00>;
++				opp-microvolt-bsv = <0xcf850>;
++				clock-latency-ns = <0x249f0>;
++				status = "okay";
++				phandle = <0xe8>;
++			};
++
++			opp-1300000000 {
++				opp-hz = <0x00 0x4d7c6d00>;
++				opp-microvolt = <0xd59f8>;
++				opp-microvolt-fss = <0x00>;
++				opp-microvolt-bsv = <0xd59f8>;
++				clock-latency-ns = <0x249f0>;
++				status = "okay";
++				phandle = <0xe9>;
++			};
++
++			opp-1400000000 {
++				opp-hz = <0x00 0x53724e00>;
++				opp-microvolt = <0xdbba0>;
++				opp-microvolt-fss = <0x00>;
++				opp-microvolt-bsv = <0xdbba0>;
++				clock-latency-ns = <0x249f0>;
++				status = "okay";
++				phandle = <0xea>;
++			};
++
++			opp-1500000000 {
++				opp-hz = <0x00 0x59682f00>;
++				opp-microvolt = <0xe4e1c>;
++				opp-microvolt-fss = <0x00>;
++				opp-microvolt-bsv = <0xe1d48>;
++				clock-latency-ns = <0x249f0>;
++				status = "okay";
++				phandle = <0xeb>;
++			};
++
++			opp-1600000000 {
++				opp-hz = <0x00 0x5f5e1000>;
++				opp-microvolt = <0xf116c>;
++				opp-microvolt-fss = <0x00>;
++				opp-microvolt-bsv = <0xeafc4>;
++				clock-latency-ns = <0x249f0>;
++				status = "okay";
++				phandle = <0xec>;
++			};
++
++			opp-1700000000 {
++				opp-hz = <0x00 0x6553f100>;
++				opp-microvolt = <0xfd4bc>;
++				opp-microvolt-fss = <0x00>;
++				opp-microvolt-bsv = <0xf116c>;
++				clock-latency-ns = <0x249f0>;
++				opp-suspend;
++				status = "okay";
++				phandle = <0xed>;
++			};
++		};
++	};
++
++	thermal-zones {
++
++		cpu-thermal {
++			polling-delay-passive = <0x1f4>;
++			polling-delay = <0x3e8>;
++			thermal-sensors = <0x58>;
++			sustainable-power = <0x299>;
++			phandle = <0xee>;
++
++			trips {
++
++				switch-on {
++					temperature = <0x11170>;
++					hysteresis = <0x00>;
++					type = "passive";
++					phandle = <0xef>;
++				};
++
++				desired {
++					temperature = <0x14c08>;
++					hysteresis = <0x00>;
++					type = "passive";
++					phandle = <0x59>;
++				};
++
++				cpu-crit {
++					temperature = <0x19a28>;
++					hysteresis = <0x00>;
++					type = "critical";
++					phandle = <0xf0>;
++				};
++			};
++
++			cooling-maps {
++
++				cpu {
++					trip = <0x59>;
++					cooling-device = <0x0b 0xffffffff 0xffffffff>;
++					contribution = <0x400>;
++				};
++
++				gpu {
++					trip = <0x59>;
++					cooling-device = <0x5a 0xffffffff 0xffffffff>;
++					contribution = <0x800>;
++				};
++			};
++		};
++	};
++
++	vcpu {
++		compatible = "realtek,rtd1319-vcpu";
++		status = "okay";
++		phandle = <0xf1>;
++	};
++
++	rtk_fwdbg {
++		compatible = "realtek, rtk-fwdbg";
++		phandle = <0xf2>;
++	};
++
++	rtk_isc {
++		compatible = "realtek,rtk_isc";
++		buffer_size_kb = <0x40>;
++		use_kb_size = <0xc00>;
++		set_tracing_on = <0x01>;
++		status = "okay";
++		phandle = <0xf3>;
++	};
++
++	rtk_urpc_service {
++		compatible = "realtek, urpc-service";
++		realtek,krpc-agent = <0x5b 0x5c 0x5d>;
++		phandle = <0xf4>;
++	};
++
++	sound {
++		compatible = "realtek,rtk-alsa-hifi";
++		loopback-secure-buf = <0x01>;
++		realtek,krpc-agent = <0x5b 0x5d>;
++		status = "okay";
++		phandle = <0xf5>;
++	};
++
++	sound_compr {
++		compatible = "realtek,rtk-alsa-compress";
++		realtek,krpc-agent = <0x5b 0x5d>;
++		status = "disabled";
++		phandle = <0xf6>;
++	};
++
++	hifi_dummy {
++		compatible = "realtek,rtd1319-vcpu";
++		clocks = <0x13 0x74>;
++		status = "okay";
++		phandle = <0xf7>;
++	};
++
++	rtk_avcpu {
++		compatible = "Realtek,rtk-avcpu";
++		realtek,krpc-agent = <0x5b 0x5c 0x5d>;
++		status = "okay";
++		phandle = <0xf8>;
++
++		alog {
++			addr = "\bp", "";
++			size = <0x8000>;
++			lvl = <0x00>;
++			log_check_period = <0x1f4>;
++		};
++
++		vlog {
++			addr = <0x8708000>;
++			size = <0x8000>;
++			log_check_period = <0x1f4>;
++		};
++
++		hlog {
++			addr = "\bq", "";
++			size = <0x8000>;
++			lvl = <0x00>;
++			log_check_period = <0x1f4>;
++		};
++	};
++
++	tee-mem {
++		compatible = "realtek,tee-mem";
++	};
++
++	bootstatus {
++		compatible = "realtek,rtd1619b-bootstatus";
++		realtek,boot-type = <0x14 0x678>;
++		realtek,sw-cold-boot-count = <0x14 0x644>;
++	};
++
++	gic-extension {
++		compatible = "realtek,gic-extension";
++		phandle = <0xf9>;
++	};
++
++	rtd1xxx-battery.0 {
++		compatible = "realtek,rtd1xxx-battery";
++		phandle = <0xfa>;
++	};
++
++	rtd1xxx-ac.0 {
++		compatible = "realtek,rtd1xxx-ac";
++		phandle = <0xfb>;
++	};
++
++	tee-clock {
++		compatible = "realtek,tee-clock-controller";
++		#clock-cells = <0x00>;
++		assigned-clocks = <0x04>;
++		assigned-clock-rates = "Yh/";
++		phandle = <0x04>;
++	};
++
++	audio-out {
++		compatible = "realtek,audio-out";
++		remote-cpu = <0x01>;
++		realtek,krpc-agent = <0x5b 0x5d>;
++		status = "okay";
++		pinctrl-names = "default";
++		pinctrl-0 = <0x5e>;
++		phandle = <0xfc>;
++
++		dac {
++			compatible = "realtek,audio-out-dac";
++		};
++
++		spdif {
++			compatible = "realtek,audio-out-spdif";
++		};
++
++		i2s {
++			compatible = "realtek,audio-out-i2s";
++			status = "disabled";
++		};
++
++		hdmi {
++			compatible = "realtek,audio-out-hdmi";
++		};
++
++		global {
++			compatible = "realtek,audio-out-global";
++		};
++	};
++
++	i2s-in {
++		compatible = "realtek,audio-in-adc";
++		status = "disabled";
++		pinctrl-names = "default";
++		pinctrl-0 = <0x5f>;
++		phandle = <0xfd>;
++	};
++
++	spdif-in {
++		compatible = "realtek,audio-spdif-in";
++		status = "okay";
++		pinctrl-names = "default";
++		pinctrl-0 = <0x60>;
++		phandle = <0xfe>;
++	};
++
++	pcie1_phy {
++		compatible = "realtek,rtd13xxe-pcie-slot1-phy";
++		syscon = <0x61>;
++		resets = <0x13 0x312 0x13 0x31c>;
++		reset-names = "phy", "phy_mdio";
++		#phy-cells = <0x00>;
++		nvmem-cells = <0x62>;
++		nvmem-cell-names = "tx_swing";
++		status = "okay";
++		phandle = <0x56>;
++	};
++
++	display-subsystem {
++		compatible = "realtek,display-subsystem";
++		ports = <0x63>;
++		syscon = <0x35>;
++		hwlocks = <0x36 0x01>;
++		realtek,krpc-agent = <0x5b 0x5d>;
++		status = "okay";
++		phandle = <0xff>;
++	};
++
++	vo {
++		compatible = "realtek,rtd-crtc-main";
++		interrupts = <0x00 0x21 0x04 0x00 0x68 0x04>;
++		phandle = <0x100>;
++
++		port {
++			#address-cells = <0x01>;
++			#size-cells = <0x00>;
++			phandle = <0x63>;
++
++			endpoint@0 {
++				reg = <0x00>;
++				remote-endpoint = <0x64>;
++				phandle = <0x68>;
++			};
++
++			endpoint@1 {
++				reg = <0x01>;
++				remote-endpoint = <0x65>;
++				phandle = <0x69>;
++			};
++		};
++	};
++
++	hdmi {
++		compatible = "realtek,rtk-hdmi";
++		realtek,krpc-agent = <0x5b>;
++		syscon = <0x66 0x23 0x67>;
++		clocks = <0x13 0x07>;
++		clock-names = "clk_en_hdmi";
++		resets = <0x13 0x21c>;
++		reset-names = "rstn_hdmi";
++		hdmi5v-gpios = <0x17 0x2f 0x00>;
++		hpd-gpios = <0x17 0x07 0x20>;
++		interrupts = <0x00 0x1f 0x04>;
++		rxsense-mode = <0x02>;
++		is-new-mac = <0x01>;
++		hdcp = <0x02>;
++		ext-flags = <0x04>;
++		phandle = <0x3e>;
++
++		port {
++			phandle = <0x101>;
++
++			endpoint {
++				remote-endpoint = <0x68>;
++				phandle = <0x64>;
++			};
++		};
++	};
++
++	cvbs@9804D140 {
++		compatible = "realtek,rtk-cvbs";
++		reg = <0x9804d140 0x18>;
++		ext-flags = <0x01>;
++		status = "disabled";
++		phandle = <0x102>;
++
++		port {
++			phandle = <0x103>;
++
++			endpoint {
++				remote-endpoint = <0x69>;
++				phandle = <0x65>;
++			};
++		};
++	};
++
++	cpufreq-dt {
++		compatible;
++	};
++
++	chosen {
++		stdout-path = "serial0:460800n8";
++		bootargs = "earlycon=uart8250,mmio32,0x98007800 console=ttyS0,460800 8250.nr_uarts=3 rdinit=/init panic=10 loglevel=7";
++	};
++
++	vcc1v2-ddr {
++		compatible = "regulator-fixed";
++		regulator-name = "vcc1v2-ddr";
++		regulator-min-microvolt = <0x124f80>;
++		regulator-max-microvolt = <0x124f80>;
++		phandle = <0x104>;
++	};
++
++	pwm-regulator {
++		compatible = "pwm-regulator";
++		pinctrl-names = "default";
++		pinctrl-0 = <0x6a>;
++		pwms = <0x22 0x02 0x1f40>;
++		status = "okay";
++		regulator-name = "cpudvs";
++		regulator-min-microvolt = <0xb71b0>;
++		regulator-max-microvolt = <0x124f80>;
++		regulator-boot-on;
++		regulator-always-on;
++		regulator-ramp-delay = <0x190>;
++		voltage-table = <0x115b5c 0x06 0x112a88 0x08 0x10f9b4 0x0b 0x10c8e0 0x0f 0x10980c 0x13 0x106738 0x16 0x103664 0x1a 0x100590 0x1e 0xfd4bc 0x20 0xfa3e8 0x24 0xf7314 0x28 0xf4240 0x2b 0xf116c 0x2e 0xee098 0x32 0xeafc4 0x36 0xe7ef0 0x39 0xe4e1c 0x3c 0xe1d48 0x40 0xdec74 0x44 0xdbba0 0x47 0xd8acc 0x4a 0xd59f8 0x4e 0xd2924 0x51 0xcf850 0x54 0xcc77c 0x58 0xc96a8 0x5c 0xc65d4 0x5e 0xc3500 0x62>;
++		phandle = <0x05>;
++	};
++
++	gpu-supply {
++		compatible = "regulator-fixed";
++		regulator-name = "gpu-supply";
++		regulator-min-microvolt = "", "\f5";
++		regulator-max-microvolt = "", "\f5";
++		phandle = <0x4b>;
++	};
++
++	memory@40000 {
++		device_type = "memory";
++		reg = <0x40000 0x7ffc0000>;
++	};
++
++	__symbols__ {
++		reserved_memory = "/reserved-memory";
++		protected_mem = "/reserved-memory/protected_mem@40000";
++		metadata = "/reserved-memory/metadata@c40000";
++		rpc_comm = "/reserved-memory/comm@4080000";
++		rpc_ringbuf = "/reserved-memory/ringbuf@40ff000";
++		dlsr_param = "/reserved-memory/dlsr_param@4110000";
++		hifi = "/reserved-memory/hifi@f800000";
++		tee = "/reserved-memory/tee@10000000";
++		vo_reserved = "/reserved-memory/vo_reserved@4800000";
++		bootlogo_reserved = "/reserved-memory/buffer@2F700000";
++		ramoops = "/reserved-memory/ramoops@97FF0000";
++		cma_reserved_0 = "/reserved-memory/linux,default_cma";
++		cma_reserved_1 = "/reserved-memory/vo_dsc3";
++		cma_reserved_2 = "/reserved-memory/tp_ssc2";
++		cma_reserved_3 = "/reserved-memory/audio_ssc1";
++		cma_reserved_4 = "/reserved-memory/video_dsc5";
++		cma_reserved_5 = "/reserved-memory/ao_ssc6";
++		cma_reserved_6 = "/reserved-memory/ota_dsc8";
++		cma_reserved_7 = "/reserved-memory/fwstack_ssc4";
++		cma_reserved_8 = "/reserved-memory/hifi_b1p5";
++		cma_reserved_9 = "/reserved-memory/vo_s_dsc3";
++		osc27m = "/clocks/osc";
++		cpu0 = "/cpus/cpu@0";
++		l2_0 = "/cpus/cpu@0/l2-cache";
++		cpu1 = "/cpus/cpu@100";
++		l2_1 = "/cpus/cpu@100/l2-cache";
++		cpu2 = "/cpus/cpu@200";
++		l2_2 = "/cpus/cpu@200/l2-cache";
++		cpu3 = "/cpus/cpu@300";
++		l2_3 = "/cpus/cpu@300/l2-cache";
++		l3 = "/cpus/l3-cache";
++		arch_timer = "/timer";
++		arm_pmu = "/pmu";
++		psci = "/psci";
++		rtkacl_ta_mgkid = "/firmware/optee/rtk,acl/rtkacl_ta";
++		rtkacl_ca_mgkid_hidl = "/firmware/optee/rtk,acl/rtkacl_ca_0";
++		rtkacl_ca_mgkid_aidl = "/firmware/optee/rtk,acl/rtkacl_ca_1";
++		dpi_tee = "/tee-dpi";
++		rbus = "/soc@0/rbus@98000000";
++		crt = "/soc@0/rbus@98000000/syscon@0";
++		cc = "/soc@0/rbus@98000000/syscon@0/clock-controller@0";
++		rng = "/soc@0/rbus@98000000/rng@1000";
++		hse = "/soc@0/rbus@98000000/hse@5000";
++		iso = "/soc@0/rbus@98000000/syscon@7000";
++		gpio_manager = "/soc@0/rbus@98000000/syscon@7000/gpio_manager";
++		ic = "/soc@0/rbus@98000000/syscon@7000/clock-controller@0";
++		iso_irq_mux = "/soc@0/rbus@98000000/syscon@7000/iso_irq_mux";
++		rtk_pm = "/soc@0/rbus@98000000/syscon@7000/rtk_pm";
++		rfkill = "/soc@0/rbus@98000000/syscon@7000/rfkill_gpio";
++		pwm = "/soc@0/rbus@98000000/syscon@7000/pwm@cc";
++		gpio = "/soc@0/rbus@98000000/syscon@7000/gpio@100";
++		irda = "/soc@0/rbus@98000000/syscon@7000/irda@400";
++		reboot_mode = "/soc@0/rbus@98000000/syscon@7000/reboot-mode@640";
++		pm_alarm = "/soc@0/rbus@98000000/syscon@7000/pm-alarm@660";
++		uart0 = "/soc@0/rbus@98000000/syscon@7000/serial@800";
++		watchdog = "/soc@0/rbus@98000000/syscon@7000/watchdog@a20";
++		i2c_0 = "/soc@0/rbus@98000000/syscon@7000/i2c_0@d00";
++		i2c_1 = "/soc@0/rbus@98000000/syscon@7000/i2c_1@c00";
++		leds = "/soc@0/rbus@98000000/syscon@7000/leds";
++		dc_sys = "/soc@0/rbus@98000000/syscon@8000";
++		dbus_pmu = "/soc@0/rbus@98000000/syscon@8000/rtk-dbus-pmu@0";
++		dbus_sysh = "/soc@0/rbus@98000000/syscon@8000/rtk-dbus-pmu@0/dbus_sysh";
++		m1tmx = "/soc@0/rbus@98000000/syscon@c000";
++		hdmi_tx = "/soc@0/rbus@98000000/syscon@d000";
++		hdmi_tx_new = "/soc@0/rbus@98000000/syscon@121000";
++		lsadc = "/soc@0/rbus@98000000/lsadc@7900";
++		nand = "/soc@0/rbus@98000000/nand@10000";
++		emmc = "/soc@0/rbus@98000000/emmc@12000";
++		cp = "/soc@0/rbus@98000000/mcp@15000";
++		nic = "/soc@0/rbus@98000000/r8169soc@16000";
++		efuse = "/soc@0/rbus@98000000/efuse@17000";
++		otp_bond_id = "/soc@0/rbus@98000000/efuse@17000/bond_id@3c8,0";
++		otp_ca_type = "/soc@0/rbus@98000000/efuse@17000/ca-type@3ec,0";
++		otp_mob_remark = "/soc@0/rbus@98000000/efuse@17000/mob_remark@48c,7";
++		otp_etn_rc_r_amp_cal = "/soc@0/rbus@98000000/efuse@17000/etn_rc_r_amp_cal@500,0";
++		otp_cec_trim = "/soc@0/rbus@98000000/efuse@17000/cec-trim@524,0";
++		otp_usb_port0_dc_cal = "/soc@0/rbus@98000000/efuse@17000/usb-port0-dc-cal@528,0";
++		otp_usb_port1_dc_cal = "/soc@0/rbus@98000000/efuse@17000/usb-port1-dc-cal@529,0";
++		otp_usb_port2_dc_cal = "/soc@0/rbus@98000000/efuse@17000/usb-port2-dc-cal@52a,0";
++		otp_usb_port0_dc_dis = "/soc@0/rbus@98000000/efuse@17000/usb-port0-dc-dis@52b,0";
++		otp_usb_port1_dc_dis = "/soc@0/rbus@98000000/efuse@17000/usb-port1-dc-dis@52b,4";
++		otp_usb_port2_dc_dis = "/soc@0/rbus@98000000/efuse@17000/usb-port2-dc-dis@52c,0";
++		otp_usb_u3_tx_lfps_swing_trim = "/soc@0/rbus@98000000/efuse@17000/usb_u3_tx_lfps_swing_trim@52c,4";
++		otp_usb_type_c_cal = "/soc@0/rbus@98000000/efuse@17000/usb-type-c-cal@52d,0";
++		otp_emmc_pkg_cal = "/soc@0/rbus@98000000/efuse@17000/emmc_pkg_cal@540,0";
++		otp_pcie_tx_swing_trim = "/soc@0/rbus@98000000/efuse@17000/otp_pcie_tx_swing_trim@fcc,0";
++		dbgprot = "/soc@0/rbus@98000000/dbgprot@17c00";
++		sb2 = "/soc@0/rbus@98000000/syscon@1a000";
++		sb2_lock0 = "/soc@0/rbus@98000000/syscon@1a000/hwlock@0";
++		sb2_inv = "/soc@0/rbus@98000000/syscon@1a000/dbg@4";
++		sb2_lock4 = "/soc@0/rbus@98000000/syscon@1a000/hwlock@62c";
++		sb2_lock5 = "/soc@0/rbus@98000000/syscon@1a000/hwlock@630";
++		sb2_lock_avlog = "/soc@0/rbus@98000000/syscon@1a000/hwlock@63c";
++		chip = "/soc@0/rbus@98000000/syscon@1a000/chip-info@200";
++		acpu_kernel_agent = "/soc@0/rbus@98000000/syscon@1a000/acpu-rpmsg/acpu-kernel-channel/acpu-kernel-agent";
++		vcpu_kernel_agent = "/soc@0/rbus@98000000/syscon@1a000/vcpu-rpmsg/vcpu-kernel-channel/vcpu-kernel-agent";
++		hifi_rpmsg = "/soc@0/rbus@98000000/syscon@1a000/hifi-rpmsg";
++		hifi_kernel_agent = "/soc@0/rbus@98000000/syscon@1a000/hifi-rpmsg/hifi-kernel-channel/hifi-kernel-agent";
++		sfc = "/soc@0/rbus@98000000/sfc@1a800";
++		misc = "/soc@0/rbus@98000000/syscon@1b000";
++		misc_irq_mux = "/soc@0/rbus@98000000/syscon@1b000/misc_irq_mux";
++		uart1 = "/soc@0/rbus@98000000/syscon@1b000/serial@200";
++		uart2 = "/soc@0/rbus@98000000/syscon@1b000/serial@400";
++		refclk = "/soc@0/rbus@98000000/syscon@1b000/refclk@538";
++		rtc = "/soc@0/rbus@98000000/syscon@1b000/rtc@640";
++		i2c_4 = "/soc@0/rbus@98000000/syscon@1b000/i2c_4@a00";
++		i2c_5 = "/soc@0/rbus@98000000/syscon@1b000/i2c_5@b00";
++		spi_0 = "/soc@0/rbus@98000000/syscon@1b000/spi@d00";
++		sbx = "/soc@0/rbus@98000000/syscon@1c000";
++		cbus_wrapper = "/soc@0/rbus@98000000/syscon@37500";
++		cec = "/soc@0/rbus@98000000/cec@37800";
++		jpeg = "/soc@0/rbus@98000000/jpeg@3e000";
++		ve1 = "/soc@0/rbus@98000000/ve1@40000";
++		dptmx = "/soc@0/rbus@98000000/syscon@4d000";
++		hdmi_top = "/soc@0/rbus@98000000/syscon@4d800";
++		pinctrl = "/soc@0/rbus@98000000/pinctrl@4e000";
++		sd_pins = "/soc@0/rbus@98000000/pinctrl@4e000/sd-pins";
++		sd_pins_vsel_3v3 = "/soc@0/rbus@98000000/pinctrl@4e000/sd-pins-vsel-3v3";
++		sd_pins_vsel_1v8 = "/soc@0/rbus@98000000/pinctrl@4e000/sd-pins-vsel-1v8";
++		sd_pins_3v3_drv = "/soc@0/rbus@98000000/pinctrl@4e000/sd-pins-3v3-drv";
++		sd_pins_1v8_drv = "/soc@0/rbus@98000000/pinctrl@4e000/sd-pins-1v8-drv";
++		sd_pins_pud_cfg = "/soc@0/rbus@98000000/pinctrl@4e000/sd_pins_pud_cfg";
++		uart0_pins = "/soc@0/rbus@98000000/pinctrl@4e000/uart0_pins";
++		uart1_pins = "/soc@0/rbus@98000000/pinctrl@4e000/uart1_pins";
++		uart2_pins_0 = "/soc@0/rbus@98000000/pinctrl@4e000/uart2_pins_0";
++		uart2_pins_1 = "/soc@0/rbus@98000000/pinctrl@4e000/uart2_pins_1";
++		i2c_pins_0 = "/soc@0/rbus@98000000/pinctrl@4e000/i2c_pins_0";
++		i2c_pins_0_HS = "/soc@0/rbus@98000000/pinctrl@4e000/i2c_pins_0_HS";
++		i2c_pins_1 = "/soc@0/rbus@98000000/pinctrl@4e000/i2c_pins_1";
++		i2c_pins_1_gpio = "/soc@0/rbus@98000000/pinctrl@4e000/i2c_pins_1_gpio";
++		i2c_pins_4 = "/soc@0/rbus@98000000/pinctrl@4e000/i2c_pins_4";
++		i2c_pins_5 = "/soc@0/rbus@98000000/pinctrl@4e000/i2c_pins_5";
++		spi_pins_enable = "/soc@0/rbus@98000000/pinctrl@4e000/spi-pins-enable";
++		gspi_pins_0 = "/soc@0/rbus@98000000/pinctrl@4e000/gspi_pins_0";
++		gspi_pins_1 = "/soc@0/rbus@98000000/pinctrl@4e000/gspi_pins_1";
++		ir_rx_pins = "/soc@0/rbus@98000000/pinctrl@4e000/ir_rx_pins";
++		spdif_pins = "/soc@0/rbus@98000000/pinctrl@4e000/spdif_pins";
++		ai_loc0_pins = "/soc@0/rbus@98000000/pinctrl@4e000/ai_loc0_pins";
++		ai_loc0_6pins = "/soc@0/rbus@98000000/pinctrl@4e000/ai-loc0-6pins";
++		ai_loc1_pins = "/soc@0/rbus@98000000/pinctrl@4e000/ai_loc1_pins";
++		i2s_loopback_pins = "/soc@0/rbus@98000000/pinctrl@4e000/i2s_loopback_pins";
++		dmic_loc0_pins = "/soc@0/rbus@98000000/pinctrl@4e000/dmic_loc0_pins";
++		dmic_loc1_pins = "/soc@0/rbus@98000000/pinctrl@4e000/dmic_loc1_pins";
++		tdm_loc0_pins = "/soc@0/rbus@98000000/pinctrl@4e000/tdm_loc0_pins";
++		tdm_loc1_pins = "/soc@0/rbus@98000000/pinctrl@4e000/tdm_loc1_pins";
++		etn_led_pins = "/soc@0/rbus@98000000/pinctrl@4e000/etn_led_pins";
++		pcie_clk_pins_1 = "/soc@0/rbus@98000000/pinctrl@4e000/pcie_clk_pins_1";
++		scpu_ejtag_pins_loc_0 = "/soc@0/rbus@98000000/pinctrl@4e000/scpu_ejtag_pins_loc_0";
++		scpu_ejtag_pins_loc_1 = "/soc@0/rbus@98000000/pinctrl@4e000/scpu_ejtag_pins_loc_1";
++		scpu_ejtag_pins_loc_2 = "/soc@0/rbus@98000000/pinctrl@4e000/scpu_ejtag_pins_loc_2";
++		scpu_ejtag_pins_disable = "/soc@0/rbus@98000000/pinctrl@4e000/scpu_ejtag_pins_disable";
++		acpu_ejtag_pins_loc_0 = "/soc@0/rbus@98000000/pinctrl@4e000/acpu_ejtag_pins_loc_0";
++		acpu_ejtag_pins_loc_1 = "/soc@0/rbus@98000000/pinctrl@4e000/acpu_ejtag_pins_loc_1";
++		acpu_ejtag_pins_loc_2 = "/soc@0/rbus@98000000/pinctrl@4e000/acpu_ejtag_pins_loc_2";
++		acpu_ejtag_pins_disable = "/soc@0/rbus@98000000/pinctrl@4e000/acpu_ejtag_pins_disable";
++		vcpu_ejtag_pins_loc_0 = "/soc@0/rbus@98000000/pinctrl@4e000/avpu_ejtag_pins_loc_0";
++		vcpu_ejtag_pins_loc_1 = "/soc@0/rbus@98000000/pinctrl@4e000/vcpu_ejtag_pins_loc_1";
++		vcpu_ejtag_pins_loc_2 = "/soc@0/rbus@98000000/pinctrl@4e000/vcpu_ejtag_pins_loc_2";
++		vcpu_ejtag_pins_disable = "/soc@0/rbus@98000000/pinctrl@4e000/vcpu_ejtag_pins_disable";
++		dc_fan_sensor_pins = "/soc@0/rbus@98000000/pinctrl@4e000/dc_fan_sensor_pins";
++		pwm0_1_pins = "/soc@0/rbus@98000000/pinctrl@4e000/pwm0_1_pins";
++		pwm0_0_pins = "/soc@0/rbus@98000000/pinctrl@4e000/pwm0_0_pins";
++		pwm1_1_pins = "/soc@0/rbus@98000000/pinctrl@4e000/pwm1_1_pins";
++		pwm1_0_pins = "/soc@0/rbus@98000000/pinctrl@4e000/pwm1_0_pins";
++		pwm2_1_pins = "/soc@0/rbus@98000000/pinctrl@4e000/pwm2_1_pins";
++		pwm2_0_pins = "/soc@0/rbus@98000000/pinctrl@4e000/pwm2_0_pins";
++		pwm3_1_pins = "/soc@0/rbus@98000000/pinctrl@4e000/pwm3_1_pins";
++		pwm3_0_pins = "/soc@0/rbus@98000000/pinctrl@4e000/pwm3_0_pins";
++		usb_cc1_pins = "/soc@0/rbus@98000000/pinctrl@4e000/usb_cc1_pins";
++		usb_cc2_pins = "/soc@0/rbus@98000000/pinctrl@4e000/usb_cc2_pins";
++		sfc_pins = "/soc@0/rbus@98000000/pinctrl@4e000/sfc_pins";
++		nf_pins = "/soc@0/rbus@98000000/pinctrl@4e000/nf_pins";
++		emmc_pins = "/soc@0/rbus@98000000/pinctrl@4e000/emmc_pins";
++		emmc_pins_sdr50 = "/soc@0/rbus@98000000/pinctrl@4e000/emmc_pins_sdr50";
++		emmc_pins_ddr50 = "/soc@0/rbus@98000000/pinctrl@4e000/emmc_pins_ddr50";
++		emmc_pins_hs200 = "/soc@0/rbus@98000000/pinctrl@4e000/emmc_pins_hs200";
++		emmc_pins_hs400 = "/soc@0/rbus@98000000/pinctrl@4e000/emmc_pins_hs400";
++		emmc_pins_tune0 = "/soc@0/rbus@98000000/pinctrl@4e000/emmc_pins_tune0";
++		emmc_pins_tune1 = "/soc@0/rbus@98000000/pinctrl@4e000/emmc_pins_tune1";
++		emmc_pins_tune2 = "/soc@0/rbus@98000000/pinctrl@4e000/emmc_pins_tune2";
++		emmc_pins_tune3 = "/soc@0/rbus@98000000/pinctrl@4e000/emmc_pins_tune3";
++		emmc_pins_tune4 = "/soc@0/rbus@98000000/pinctrl@4e000/emmc_pins_tune4";
++		spdif_optical_loc0_pin = "/soc@0/rbus@98000000/pinctrl@4e000/spdif-optical-loc0-pin";
++		spdif_optical_loc1_pin = "/soc@0/rbus@98000000/pinctrl@4e000/spdif-optical-loc1-pin";
++		uart1_pinconf_1v8 = "/soc@0/rbus@98000000/pinctrl@4e000/uart1-conf-1v8";
++		uart1_pinconf_3v3 = "/soc@0/rbus@98000000/pinctrl@4e000/uart1-conf-3v3";
++		m2tmx = "/soc@0/rbus@98000000/syscon@4f000";
++		sdhci = "/soc@0/rbus@98000000/sdhci@120c00";
++		scpu_wrapper = "/soc@0/rbus@98000000/syscon@130000";
++		cpu_tm = "/soc@0/rbus@98000000/syscon@130000/thermal-sensor@b00";
++		fss = "/soc@0/rbus@98000000/syscon@130000/fss@b70";
++		gpu = "/soc@0/rbus@98000000/gpu@200000";
++		gpu_opps = "/soc@0/rbus@98000000/gpu@200000/opp-table-gpu";
++		usb_manager = "/soc@0/rbus@98000000/rtk-usb-manager@7088";
++		usb_port0_usb2phy = "/soc@0/rbus@98000000/rtk-usb-manager@7088/usb-phy@13214";
++		usb_port0 = "/soc@0/rbus@98000000/rtk-usb-manager@7088/usb-port0@13200";
++		usb_port1_usb2phy = "/soc@0/rbus@98000000/rtk-usb-manager@7088/usb-phy@13c14";
++		usb_port1 = "/soc@0/rbus@98000000/rtk-usb-manager@7088/usb-port1@13c00";
++		usb_port2_usb2phy = "/soc@0/rbus@98000000/rtk-usb-manager@7088/usb-phy@13e14";
++		usb_port2 = "/soc@0/rbus@98000000/rtk-usb-manager@7088/usb-port2@13e00";
++		ddrc_pmu = "/soc@0/rbus@98000000/rtk-ddrc-pmu@94000";
++		ddrc_tfc_pmu = "/soc@0/rbus@98000000/rtk-ddrc-tfc-pmu@94400";
++		rbus_pmu = "/soc@0/rbus@98000000/rtk-rbus-pmu@1af00";
++		rxi316_pmu = "/soc@0/rbus@98000000/rxi316-pmu@92000";
++		isosys = "/soc@0/rbus@98000000/syscon@129000";
++		pwr_ve1 = "/soc@0/rbus@98000000/syscon@129000/power-controller@0";
++		pwr_gpu = "/soc@0/rbus@98000000/syscon@129000/power-controller@90";
++		pwr_ve3 = "/soc@0/rbus@98000000/syscon@129000/power-controller@200";
++		isosys_clk = "/soc@0/rbus@98000000/syscon@129000/clock-controller@3f0";
++		pcie1 = "/soc@0/rbus@98000000/pcie@a0000";
++		gic = "/soc@0/interrupt-controller@ff100000";
++		rtk_smcc = "/rtk_smcc";
++		reg_vcc1v8 = "/vcc1v8";
++		cpu_dvfs = "/cpu-dvfs";
++		cpu_opps = "/cpu-dvfs/opp-table-cpu";
++		opp800 = "/cpu-dvfs/opp-table-cpu/opp-800000000";
++		opp900 = "/cpu-dvfs/opp-table-cpu/opp-900000000";
++		opp1000 = "/cpu-dvfs/opp-table-cpu/opp-1000000000";
++		opp1100 = "/cpu-dvfs/opp-table-cpu/opp-1100000000";
++		opp1200 = "/cpu-dvfs/opp-table-cpu/opp-1200000000";
++		opp1300 = "/cpu-dvfs/opp-table-cpu/opp-1300000000";
++		opp1400 = "/cpu-dvfs/opp-table-cpu/opp-1400000000";
++		opp1500 = "/cpu-dvfs/opp-table-cpu/opp-1500000000";
++		opp1600 = "/cpu-dvfs/opp-table-cpu/opp-1600000000";
++		opp1700 = "/cpu-dvfs/opp-table-cpu/opp-1700000000";
++		cpu_thermal = "/thermal-zones/cpu-thermal";
++		cpu_switch_on = "/thermal-zones/cpu-thermal/trips/switch-on";
++		cpu_desired = "/thermal-zones/cpu-thermal/trips/desired";
++		cpu_crit = "/thermal-zones/cpu-thermal/trips/cpu-crit";
++		vcpu = "/vcpu";
++		rtk_fwdbg = "/rtk_fwdbg";
++		rtk_isc = "/rtk_isc";
++		rtk_urpc_service = "/rtk_urpc_service";
++		sound = "/sound";
++		sound_compr = "/sound_compr";
++		hifi_dummy = "/hifi_dummy";
++		rtk_avcpu = "/rtk_avcpu";
++		gic_extension = "/gic-extension";
++		battery = "/rtd1xxx-battery.0";
++		ac = "/rtd1xxx-ac.0";
++		tee_clk = "/tee-clock";
++		audio_out = "/audio-out";
++		audio_in_i2s = "/i2s-in";
++		audio_spdif_in = "/spdif-in";
++		pcie1_phy = "/pcie1_phy";
++		display_subsystem = "/display-subsystem";
++		vo = "/vo";
++		vo_out = "/vo/port";
++		vo_hdmi = "/vo/port/endpoint@0";
++		vo_cvbs = "/vo/port/endpoint@1";
++		hdmi = "/hdmi";
++		hdmi_in = "/hdmi/port";
++		hdmi_vo = "/hdmi/port/endpoint";
++		cvbs = "/cvbs@9804D140";
++		cvbs_in = "/cvbs@9804D140/port";
++		cvbs_vo = "/cvbs@9804D140/port/endpoint";
++		vcc_ddr = "/vcc1v2-ddr";
++		cpu_supp_alt = "/pwm-regulator";
++		gpu_supp_alt = "/gpu-supply";
++	};
++};

@@ -1,0 +1,12 @@
+diff --git a/drivers/pinctrl/realtek/pinctrl-rtd1315e.c b/drivers/pinctrl/realtek/pinctrl-rtd1315e.c
+index 86f9191..b2cb82a 100644
+--- a/drivers/pinctrl/realtek/pinctrl-rtd1315e.c
++++ b/drivers/pinctrl/realtek/pinctrl-rtd1315e.c
+@@ -1412,6 +1412,7 @@ static int rtd1315e_pinctrl_probe(struct platform_device *pdev)
+ 
+ static const struct of_device_id rtd1315e_pinctrl_of_match[] = {
+ 	{ .compatible = "realtek,rtd1315e-pinctrl", },
++	{ .compatible = "realtek,rtd13xxe-pinctrl", },
+ 	{},
+ };
+ MODULE_DEVICE_TABLE(of, rtd1315e_pinctrl_of_match);

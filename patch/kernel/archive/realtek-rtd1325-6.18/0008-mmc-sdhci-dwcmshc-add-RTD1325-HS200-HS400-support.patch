@@ -1,0 +1,955 @@
+diff --git a/drivers/mmc/host/sdhci-of-dwcmshc.c b/drivers/mmc/host/sdhci-of-dwcmshc.c
+index d7ad11a..1395c7e 100644
+--- a/drivers/mmc/host/sdhci-of-dwcmshc.c
++++ b/drivers/mmc/host/sdhci-of-dwcmshc.c
+@@ -15,11 +15,14 @@
+ #include <linux/iopoll.h>
+ #include <linux/kernel.h>
+ #include <linux/module.h>
++#include <linux/mmc/mmc.h>
+ #include <linux/of.h>
++#include <linux/pinctrl/consumer.h>
+ #include <linux/platform_device.h>
+ #include <linux/pm_domain.h>
+ #include <linux/pm_runtime.h>
+ #include <linux/reset.h>
++#include <linux/scatterlist.h>
+ #include <linux/sizes.h>
+ 
+ #include "sdhci-pltfm.h"
+@@ -1120,6 +1123,924 @@ static int sg2042_init(struct device *dev, struct sdhci_host *host,
+ 					     ARRAY_SIZE(clk_ids), clk_ids);
+ }
+ 
++/*
++ * Realtek RTD13xx (Stark) eMMC glue.
++ *
++ * The controller is a DWC MSHC in SDHCI mode, but Realtek routes the card
++ * clock through a divider in the SDMMC wrapper (CKGEN_CTL) which only
++ * supports /1, /4 and /512, and gates pll_emmc in the CRT block.  The values
++ * below mirror the vendor dw_mci_rtk_init()/dw_mci_rtk_set_ios() sequences.
++ */
++#define RTK_SDHCI_CP			0x41c
++#define RTK_SDHCI_OTHER1		0x420
++#define RTK_SDHCI_AHB			0x430
++#define RTK_SDHCI_CKGEN_CTL		0x478
++#define RTK_SDHCI_PLL_STATUS		0x55c
++#define RTK_SDHCI_MSHC_CTRL	0x208
++#define RTK_SDHCI_DQS_CTRL1	0x498
++#define RTK_SDHCI_CTRL_R		0x22c
++
++#define RTK_SDHCI_OTHER1_L4_GATED	(BIT(0) | BIT(2))
++#define RTK_SDHCI_OTHER1_L4_GATE_IP	GENMASK(13, 12)
++#define RTK_SDHCI_OTHER1_CARD_STOP	BIT(11)
++#define RTK_SDHCI_OTHER1_FIFO_RST_N	BIT(3)
++
++#define RTK_SDHCI_CKGEN_CRC_CLK_DIV_EN	BIT(8)
++#define RTK_SDHCI_CKGEN_CLK_INV_DIV_SEL	BIT(9)
++
++#define RTK_CRT_BASE			0x98000000
++#define RTK_CRT_EMMC_GATE		0x54
++#define RTK_CRT_EMMC_GATE_BITS		(GENMASK(13, 12) | GENMASK(21, 20))
++#define RTK_CRT_PLL_EMMC		0x1f0
++#define RTK_CRT_PLL_EMMC_VP0(tx)	(((tx) & 0x1f) << 3)
++#define RTK_CRT_PLL_EMMC_VP1(rx)	(((rx) & 0x1f) << 8)
++#define RTK_CRT_PLL_EMMC_PH_MASK	((0x1f << 3) | (0x1f << 8))
++
++#define RTK_M2TMX_BASE			0x9804f000
++#define RTK_M2TMX_DMA_SEL		0x54
++#define RTK_M2TMX_SRAM_DMA_SEL		BIT(0)
++
++#define RTK_SDHCI_BUS_HZ		196999969
++
++static struct pinctrl *rtk_pinctrl;
++static struct pinctrl_state *rtk_pins_hs200;
++static struct pinctrl_state *rtk_pins_hs400;
++static struct pinctrl_state *rtk_pins_tune4;
++static void __iomem *rtk_crt;
++static struct clk *rtk_vp0, *rtk_vp1;
++
++static void dwcmshc_rtk_reset_cmd_dat(struct sdhci_host *host);
++
++/*
++ * CRT 0x54 pairs: bit N is the gate, bit N+1 is the write-enable strobe.
++ * Match rtk_clk_regmap_gate_ops: disable clears the gate bit but still
++ * writes the strobe high; enable sets both.
++ */
++static void dwcmshc_rtk_ciu_gate(bool on)
++{
++	u32 gate;
++
++	if (!rtk_crt)
++		return;
++	gate = readl(rtk_crt + RTK_CRT_EMMC_GATE);
++	if (on)
++		gate |= BIT(20) | BIT(21);
++	else
++		gate = (gate & ~BIT(20)) | BIT(21);
++	writel(gate, rtk_crt + RTK_CRT_EMMC_GATE);
++}
++
++static void dwcmshc_rtk_apply_phase(struct sdhci_host *host, int tx, int rx)
++{
++	u32 other1, val;
++	u16 clk;
++	int ret;
++
++	/* vendor dw_mci_rtk_phase_tuning() */
++	dwcmshc_rtk_ciu_gate(false);
++	udelay(10);
++
++	other1 = sdhci_readl(host, RTK_SDHCI_OTHER1);
++	sdhci_writel(host, other1 | BIT(10), RTK_SDHCI_OTHER1);
++
++	if (rtk_vp0 && rtk_vp1) {
++		if (tx != 0xff)
++			clk_set_phase(rtk_vp0, (tx * 360) / 32);
++		if (rx != 0xff)
++			clk_set_phase(rtk_vp1, (rx * 360) / 32);
++	} else if (rtk_crt) {
++		val = readl(rtk_crt + RTK_CRT_PLL_EMMC);
++		val &= ~RTK_CRT_PLL_EMMC_PH_MASK;
++		if (tx != 0xff)
++			val |= RTK_CRT_PLL_EMMC_VP0(tx);
++		if (rx != 0xff)
++			val |= RTK_CRT_PLL_EMMC_VP1(rx);
++		writel(val, rtk_crt + RTK_CRT_PLL_EMMC);
++	}
++	udelay(3);
++
++	sdhci_writel(host, other1 & ~BIT(10), RTK_SDHCI_OTHER1);
++
++	dwcmshc_rtk_ciu_gate(true);
++
++	readl_poll_timeout(host->ioaddr + RTK_SDHCI_PLL_STATUS, val,
++			   val & BIT(0), 10, 100000);
++	/* vendor waits CLK_CTRL_R bits 0|1 == 3 (int en + stable) */
++	ret = readw_poll_timeout(host->ioaddr + SDHCI_CLOCK_CONTROL, clk,
++				 (clk & (SDHCI_CLOCK_INT_EN |
++					 SDHCI_CLOCK_INT_STABLE)) ==
++					(SDHCI_CLOCK_INT_EN |
++					 SDHCI_CLOCK_INT_STABLE),
++				 10, 100000);
++	if (ret)
++		dev_warn_ratelimited(mmc_dev(host->mmc),
++				     "rtk phase: clk ctrl 0x%x not stable (%d)\n",
++				     clk, ret);
++	dwcmshc_rtk_reset_cmd_dat(host);
++	sdhci_writeb(host, sdhci_readb(host, RTK_SDHCI_MSHC_CTRL) & ~BIT(0),
++		     RTK_SDHCI_MSHC_CTRL);
++
++	/* vendor reset_fifo() */
++	val = sdhci_readl(host, RTK_SDHCI_OTHER1);
++	sdhci_writel(host, val & ~RTK_SDHCI_OTHER1_FIFO_RST_N,
++		     RTK_SDHCI_OTHER1);
++	udelay(1);
++	sdhci_writel(host, val | RTK_SDHCI_OTHER1_FIFO_RST_N,
++		     RTK_SDHCI_OTHER1);
++}
++
++static int dwcmshc_rtk_best_window_range(u32 window, int range)
++{
++	u32 mask = range >= 32 ? GENMASK(31, 0) : GENMASK(range - 1, 0);
++	int i, run = 0, best = 0, best_start = 0, start = 0;
++
++	window &= mask;
++	if (window == mask)
++		return range / 2;
++
++	for (i = 0; i < range * 2; i++) {
++		if (window & BIT(i % range)) {
++			if (!run)
++				start = i;
++			run++;
++			if (run > best) {
++				best = run;
++				best_start = start;
++			}
++		} else {
++			run = 0;
++		}
++	}
++	if (best < 6)
++		return -1;
++	return (best_start + best / 2) % range;
++}
++
++static int dwcmshc_rtk_best_window(u32 window)
++{
++	return dwcmshc_rtk_best_window_range(window, 32);
++}
++
++static int dwcmshc_rtk_rw_block(struct mmc_host *mmc, u32 opcode, u32 lba,
++				void *buf, int *cmd_err, int *data_err)
++{
++	struct mmc_request mrq = {};
++	struct mmc_command cmd = {};
++	struct mmc_data data = {};
++	struct scatterlist sg;
++
++	cmd.opcode = opcode;
++	cmd.arg = lba;
++	cmd.flags = MMC_RSP_R1 | MMC_CMD_ADTC;
++	mrq.cmd = &cmd;
++	mrq.data = &data;
++	data.blksz = 512;
++	data.blocks = 1;
++	data.flags = (opcode == MMC_WRITE_BLOCK) ? MMC_DATA_WRITE :
++						   MMC_DATA_READ;
++	data.timeout_ns = 150 * NSEC_PER_MSEC;
++	data.sg = &sg;
++	data.sg_len = 1;
++	sg_init_one(&sg, buf, 512);
++
++	mmc_wait_for_req(mmc, &mrq);
++	if (cmd_err)
++		*cmd_err = cmd.error;
++	if (data_err)
++		*data_err = data.error;
++	if (cmd.error)
++		return cmd.error;
++	return data.error;
++}
++
++static int dwcmshc_rtk_send_status(struct mmc_host *mmc, u32 *resp)
++{
++	struct mmc_request mrq = {};
++	struct mmc_command cmd = {};
++
++	cmd.opcode = MMC_SEND_STATUS;
++	cmd.arg = 0x10000;
++	cmd.flags = MMC_RSP_R1 | MMC_CMD_AC;
++	mrq.cmd = &cmd;
++	mmc_wait_for_req(mmc, &mrq);
++	if (resp)
++		*resp = cmd.resp[0];
++	return cmd.error;
++}
++
++static int dwcmshc_rtk_send_stop(struct mmc_host *mmc, u32 *resp)
++{
++	struct mmc_request mrq = {};
++	struct mmc_command cmd = {};
++
++	cmd.opcode = MMC_STOP_TRANSMISSION;
++	cmd.arg = 0;
++	cmd.flags = MMC_RSP_R1B | MMC_CMD_AC;
++	cmd.busy_timeout = 1000;
++	mrq.cmd = &cmd;
++	mmc_wait_for_req(mmc, &mrq);
++	if (resp)
++		*resp = cmd.resp[0];
++	return cmd.error;
++}
++
++/*
++ * Vendor-style HS200 tuning.  Two wrapper details are required for the card
++ * to respond at all at the 197 MHz (/1) clock:
++ *  - HOST_CONTROL bit 2 (SDHCI_CTRL_HISPD) must stay clear (the vendor's
++ *    high-speed bit write is #if 0 "if using SD card");
++ *  - MSHC_CTRL bit 0 (CMD_CONFLICT_CHECK) must be clear.  SW_RST_ALL resets
++ *    it, so it is re-cleared after every reset/clock setup.
++ * RX phase (pll_emmc VP1) is swept with CMD21; TX phase (VP0) is swept with
++ * single-block writes to the vendor's scratch LBA 0xfe/0xff, whose contents
++ * are saved and restored.  Failed TX phases leave the card in an unexpected
++ * state, so a CMD12 stop plus CMD13 check is issued before continuing.
++ *
++ * HS400 Enhanced Strobe: CTRL_R bit 8 (0x22d) + HOST_CTRL2 UHS_MODE_SEL=7
++ * (Realtek uses 7, not the SDHCI spec value 5).  execute_hs400_tuning()
++ * sweeps DQS_CTRL1 delay taps with CMD17 reads at LBA 0x100, then sweeps
++ * 16 TX phases with CMD24 writes to LBA 0xfe/0xff (pad state tune4, pdrive
++ * 7), restoring the saved blocks.
++ */
++static void dwcmshc_rtk_dqs_tap_set(struct sdhci_host *host, u32 tap)
++{
++	u32 v = sdhci_readl(host, RTK_SDHCI_DQS_CTRL1) & ~BIT(8);
++
++	sdhci_writel(host, v, RTK_SDHCI_DQS_CTRL1);
++	sdhci_writel(host, tap, RTK_SDHCI_DQS_CTRL1);
++	sdhci_writel(host, tap | BIT(8), RTK_SDHCI_DQS_CTRL1);
++}
++
++static void dwcmshc_rtk_hs400_enhanced_strobe(struct mmc_host *mmc,
++					      struct mmc_ios *ios)
++{
++	struct sdhci_host *host = mmc_priv(mmc);
++
++	/* CTRL_R upper byte (0x22d): vendor sets bit 8 in HS400ES mode */
++	sdhci_writeb(host, ios->enhanced_strobe ? 0x01 : 0x00,
++		     RTK_SDHCI_CTRL_R + 1);
++}
++
++/*
++ * HS400 Enhanced Strobe tuning, mirroring stock dw_mmi_rtk_set_ios()
++ * enhanced_strobe branch: tune the DQS input delay tap (DQS_CTRL1) with
++ * data reads at LBA 0x100, then tune the TX clock phase (pll_emmc VP0)
++ * with writes to the vendor scratch blocks 0xfe/0xff (contents restored).
++ * Runs at 197 MHz after the core has switched the card/host to HS400.
++ */
++static int dwcmshc_rtk_execute_hs400_tuning(struct mmc_host *mmc,
++					    struct mmc_card *card)
++{
++	struct sdhci_host *host = mmc_priv(mmc);
++	u32 dqs_win = 0, txwin = 0, orig_pll = 0;
++	int i, dqs_best = -1, tx_best;
++	int orig_tx = 0, orig_rx = 0;
++	int retried = 0;
++	u8 *rbuf = NULL, *orig[2] = { NULL, NULL }, *wbuf = NULL;
++	int orig_ok[2] = { 0, 0 };
++
++	if (rtk_crt) {
++		orig_pll = readl(rtk_crt + RTK_CRT_PLL_EMMC);
++		orig_tx = (orig_pll >> 3) & 0x1f;
++		orig_rx = (orig_pll >> 8) & 0x1f;
++	}
++
++	dev_dbg(mmc_dev(mmc),
++		"rtk hs400es tune: clk=%u actual=%u timing=%u hc1=%02x hc2=0x%04x ctl=%02x/%02x ckg=0x%08x emmcpll=0x%08x\n",
++		 mmc->ios.clock, mmc->actual_clock, mmc->ios.timing,
++		 sdhci_readb(host, SDHCI_HOST_CONTROL),
++		 sdhci_readw(host, SDHCI_HOST_CONTROL2),
++		 sdhci_readb(host, RTK_SDHCI_CTRL_R),
++		 sdhci_readb(host, RTK_SDHCI_CTRL_R + 1),
++		 sdhci_readl(host, RTK_SDHCI_CKGEN_CTL), orig_pll);
++
++	/* Enhanced-strobe data routing bit (vendor sets this before tuning) */
++	sdhci_writeb(host, 0x01, RTK_SDHCI_CTRL_R + 1);
++
++	rbuf = kmalloc(512, GFP_KERNEL);
++	if (!rbuf) {
++		dev_warn(mmc_dev(mmc), "rtk hs400es tune: no memory\n");
++		goto fail;
++	}
++
++	/* Vendor starts HS400ES tuning from phase taps 0,0 */
++	dwcmshc_rtk_apply_phase(host, 0, 0);
++	if (rtk_pinctrl && rtk_pins_hs400)
++		pinctrl_select_state(rtk_pinctrl, rtk_pins_hs400);
++
++	for (;;) {
++		dqs_win = 0;
++		for (i = 0; i < 32; i++) {
++			int r, ce = 0, de = 0;
++
++			dwcmshc_rtk_dqs_tap_set(host, i * 2);
++			r = dwcmshc_rtk_rw_block(mmc, MMC_READ_SINGLE_BLOCK,
++						 0x100, rbuf, &ce, &de);
++			if (!r)
++				dqs_win |= BIT(i);
++			else
++				dev_dbg(mmc_dev(mmc),
++					"rtk hs400es dqs tap %d err %d cmd %d dat %d\n",
++					i * 2, r, ce, de);
++		}
++		dqs_best = dwcmshc_rtk_best_window_range(dqs_win, 32);
++		dev_dbg(mmc_dev(mmc),
++			"rtk hs400es dqs window 0x%08x best %d (pad %s)\n",
++			dqs_win, dqs_best, retried ? "tune4" : "hs400");
++		if (dqs_best >= 0 || retried)
++			break;
++		retried = 1;
++		if (rtk_pinctrl && rtk_pins_tune4)
++			pinctrl_select_state(rtk_pinctrl, rtk_pins_tune4);
++	}
++	if (dqs_best < 0) {
++		dev_warn(mmc_dev(mmc),
++			 "rtk hs400es dqs tuning failed (window 0x%08x)\n",
++			 dqs_win);
++		goto fail;
++	}
++	dwcmshc_rtk_dqs_tap_set(host, dqs_best * 2);
++
++	/* Vendor tunes TX phase with tune4 pad drive (pdrive 7) */
++	if (!retried && rtk_pinctrl && rtk_pins_tune4)
++		pinctrl_select_state(rtk_pinctrl, rtk_pins_tune4);
++
++	orig[0] = kmalloc(512, GFP_KERNEL);
++	orig[1] = kmalloc(512, GFP_KERNEL);
++	wbuf = kmalloc(512, GFP_KERNEL);
++	if (!orig[0] || !orig[1] || !wbuf) {
++		dev_warn(mmc_dev(mmc), "rtk hs400es tx tune: no memory\n");
++		goto fail;
++	}
++	orig_ok[0] = !dwcmshc_rtk_rw_block(mmc, MMC_READ_SINGLE_BLOCK, 0xfe,
++					   orig[0], NULL, NULL);
++	orig_ok[1] = !dwcmshc_rtk_rw_block(mmc, MMC_READ_SINGLE_BLOCK, 0xff,
++					   orig[1], NULL, NULL);
++
++	for (i = 0; i < 512 / 4; i++)
++		((u32 *)wbuf)[i] = i;
++
++	for (i = 0; i < 16; i++) {	/* HS400 tx_range = 0x10 */
++		int r, ce = 0, de = 0;
++
++		dwcmshc_rtk_apply_phase(host, i, 0xff);
++		r = dwcmshc_rtk_rw_block(mmc, MMC_WRITE_BLOCK, 0xfe, wbuf,
++					 &ce, &de);
++		if (!r) {
++			txwin |= BIT(i);
++		} else {
++			u32 resp = 0;
++			int e12, e13;
++
++			/* bad TX phases can wedge the card; recover at tx=0 */
++			dwcmshc_rtk_apply_phase(host, 0, 0xff);
++			e12 = dwcmshc_rtk_send_stop(mmc, &resp);
++			resp = 0;
++			e13 = dwcmshc_rtk_send_status(mmc, &resp);
++			dev_dbg(mmc_dev(mmc),
++				"rtk hs400es tx phase %2d err %d cmd %d dat %d recover12=%d recover13=%d\n",
++				i, r, ce, de, e12, e13);
++		}
++		if (!r)
++			dev_dbg(mmc_dev(mmc),
++				"rtk hs400es tx phase %2d ok\n", i);
++	}
++	tx_best = txwin ? dwcmshc_rtk_best_window_range(txwin, 16) : -1;
++	if (tx_best < 0) {
++		dev_warn(mmc_dev(mmc),
++			 "rtk hs400es tx tuning failed (window 0x%08x)\n",
++			 txwin);
++		goto fail;
++	}
++	dwcmshc_rtk_apply_phase(host, tx_best, 0xff);
++
++	/* Recover card state after failed TX phases, then restore blocks */
++	{
++		u32 resp = 0;
++		int es = dwcmshc_rtk_send_stop(mmc, &resp);
++
++		dev_dbg(mmc_dev(mmc), "rtk hs400es recover cmd12: %d resp=0x%08x\n",
++			es, resp);
++		resp = 0;
++		es = dwcmshc_rtk_send_status(mmc, &resp);
++		dev_dbg(mmc_dev(mmc), "rtk hs400es recover cmd13: %d resp=0x%08x\n",
++			es, resp);
++	}
++	{
++		int e0 = -1, e1 = -1, ce0 = 0, de0 = 0, ce1 = 0, de1 = 0;
++
++		if (orig_ok[0])
++			e0 = dwcmshc_rtk_rw_block(mmc, MMC_WRITE_BLOCK, 0xfe,
++						  orig[0], &ce0, &de0);
++		if (orig_ok[1])
++			e1 = dwcmshc_rtk_rw_block(mmc, MMC_WRITE_BLOCK, 0xff,
++						  orig[1], &ce1, &de1);
++		if ((orig_ok[0] && e0) || (orig_ok[1] && e1))
++			dev_warn(mmc_dev(mmc),
++				 "rtk hs400es restore lba 0xfe/0xff failed: %d/%d cmd %d/%d dat %d/%d\n",
++				 e0, e1, ce0, ce1, de0, de1);
++	}
++
++	dev_info(mmc_dev(mmc),
++		 "rtk hs400es tuned: dqs=%d (tap %d, win 0x%08x) tx=%d (win 0x%08x)\n",
++		 dqs_best, dqs_best * 2, dqs_win, tx_best, txwin);
++	kfree(rbuf);
++	kfree(orig[0]);
++	kfree(orig[1]);
++	kfree(wbuf);
++	return 0;
++
++fail:
++	mmc->caps2 &= ~(MMC_CAP2_HS400_ES | MMC_CAP2_HS400_1_8V |
++			MMC_CAP2_HS400_1_2V);
++	if (rtk_pinctrl && rtk_pins_hs200)
++		pinctrl_select_state(rtk_pinctrl, rtk_pins_hs200);
++	if (rtk_crt)
++		dwcmshc_rtk_apply_phase(host, orig_tx, orig_rx);
++	kfree(rbuf);
++	kfree(orig[0]);
++	kfree(orig[1]);
++	kfree(wbuf);
++	return -EAGAIN;
++}
++
++static int dwcmshc_rtk_execute_tuning(struct sdhci_host *host, u32 opcode)
++{
++	struct mmc_host *mmc = host->mmc;
++	u32 rxwin = 0, txwin = 0, orig_pll = 0;
++	int i, rx_best, tx_best;
++	int orig_tx = 0, orig_rx = 0;
++	int rx_first_err = 0, rx_npass = 0;
++	int tx_first_err = 0, tx_npass = 0;
++	u8 *orig[2] = { NULL, NULL }, *wbuf = NULL;
++	int orig_ok[2] = { 0, 0 };
++
++	if (opcode != MMC_SEND_TUNING_BLOCK_HS200)
++		return 0;
++
++	if (rtk_crt) {
++		orig_pll = readl(rtk_crt + RTK_CRT_PLL_EMMC);
++		orig_tx = (orig_pll >> 3) & 0x1f;
++		orig_rx = (orig_pll >> 8) & 0x1f;
++	}
++
++	dev_dbg(mmc_dev(mmc),
++		"rtk hs200 tune: clk=%u actual=%u timing=%u bw=%u sig=%u hc1=%02x mshc=%02x ckgen=0x%08x emmcpll=0x%08x\n",
++		mmc->ios.clock, mmc->actual_clock, mmc->ios.timing,
++		mmc->ios.bus_width, mmc->ios.signal_voltage,
++		sdhci_readb(host, SDHCI_HOST_CONTROL),
++		sdhci_readb(host, RTK_SDHCI_MSHC_CTRL),
++		sdhci_readl(host, RTK_SDHCI_CKGEN_CTL), orig_pll);
++
++	if (rtk_pinctrl && rtk_pins_hs200)
++		pinctrl_select_state(rtk_pinctrl, rtk_pins_hs200);
++
++	/* RX sweep over pll_emmc VP1 with CMD21, TX phase left as-is */
++	for (i = 0; i < 32; i++) {
++		int r, ce = 0;
++
++		dwcmshc_rtk_apply_phase(host, 0xff, i);
++		r = mmc_send_tuning(mmc, opcode, &ce);
++		if (!r) {
++			rxwin |= BIT(i);
++			rx_npass++;
++		} else if (!rx_first_err) {
++			rx_first_err = r;
++		}
++	}
++	dev_dbg(mmc_dev(mmc),
++		"rtk hs200 rx window 0x%08x pass=%d first_err=%d\n",
++		rxwin, rx_npass, rx_first_err);
++
++	rx_best = rxwin ? dwcmshc_rtk_best_window(rxwin) : -1;
++	if (rx_best < 0) {
++		dev_warn(mmc_dev(mmc),
++			 "rtk hs200 rx tuning failed (window 0x%08x, err %d), falling back to high speed\n",
++			 rxwin, rx_first_err);
++		mmc->caps2 &= ~MMC_CAP2_HS200;
++		if (rtk_crt)
++			dwcmshc_rtk_apply_phase(host, orig_tx, orig_rx);
++		return -EAGAIN;
++	}
++	dwcmshc_rtk_apply_phase(host, 0xff, rx_best);
++
++	/* Save LBA 0xfe/0xff contents (vendor's TX tuning target) */
++	orig[0] = kmalloc(512, GFP_KERNEL);
++	orig[1] = kmalloc(512, GFP_KERNEL);
++	wbuf = kmalloc(512, GFP_KERNEL);
++	if (!orig[0] || !orig[1] || !wbuf) {
++		dev_warn(mmc_dev(mmc), "rtk hs200 tx tune: no memory\n");
++		goto fail;
++	}
++	orig_ok[0] = !dwcmshc_rtk_rw_block(mmc, MMC_READ_SINGLE_BLOCK, 0xfe, orig[0], NULL, NULL);
++	orig_ok[1] = !dwcmshc_rtk_rw_block(mmc, MMC_READ_SINGLE_BLOCK, 0xff, orig[1], NULL, NULL);
++	dev_dbg(mmc_dev(mmc), "rtk hs200 saved lba 0xfe/0xff: %d/%d\n",
++		orig_ok[0], orig_ok[1]);
++
++	for (i = 0; i < 512 / 4; i++)
++		((u32 *)wbuf)[i] = i;
++
++	/* TX sweep over pll_emmc VP0 with single-block CMD24 writes */
++	for (i = 0; i < 32; i++) {
++		int r, ce = 0, de = 0;
++
++		dwcmshc_rtk_apply_phase(host, i, 0xff);
++		r = dwcmshc_rtk_rw_block(mmc, MMC_WRITE_BLOCK, 0xfe, wbuf, &ce, &de);
++		if (!r) {
++			txwin |= BIT(i);
++			tx_npass++;
++		} else if (!tx_first_err) {
++			tx_first_err = r;
++		}
++		if (r) {
++			u32 resp = 0;
++			int e12, e13;
++
++			/* bad TX phases can wedge the card; recover at tx=0 */
++			dwcmshc_rtk_apply_phase(host, 0, 0xff);
++			e12 = dwcmshc_rtk_send_stop(mmc, &resp);
++			resp = 0;
++			e13 = dwcmshc_rtk_send_status(mmc, &resp);
++			dev_dbg(mmc_dev(mmc),
++				"rtk hs200 tx phase %2d err %d cmd %d dat %d recover12=%d recover13=%d\n",
++				i, r, ce, de, e12, e13);
++		}
++	}
++	dev_dbg(mmc_dev(mmc),
++		"rtk hs200 tx window 0x%08x pass=%d first_err=%d\n",
++		txwin, tx_npass, tx_first_err);
++
++	tx_best = txwin ? dwcmshc_rtk_best_window(txwin) : -1;
++	if (tx_best < 0) {
++		dev_warn(mmc_dev(mmc),
++			 "rtk hs200 tx tuning failed (window 0x%08x, err %d), falling back to high speed\n",
++			 txwin, tx_first_err);
++		goto fail;
++	}
++	dwcmshc_rtk_apply_phase(host, tx_best, rx_best);
++
++	/* Recover card state after failed TX phases */
++	{
++		u32 resp = 0;
++		int es = dwcmshc_rtk_send_stop(mmc, &resp);
++
++		dev_dbg(mmc_dev(mmc), "rtk hs200 recover cmd12: %d resp=0x%08x\n",
++			es, resp);
++		resp = 0;
++		es = dwcmshc_rtk_send_status(mmc, &resp);
++		dev_dbg(mmc_dev(mmc), "rtk hs200 recover cmd13: %d resp=0x%08x\n",
++			es, resp);
++	}
++
++	/* Restore saved blocks */
++	{
++		int e0 = -1, e1 = -1, ce0 = 0, de0 = 0, ce1 = 0, de1 = 0;
++		u32 resp = 0;
++
++		if (orig_ok[0])
++			e0 = dwcmshc_rtk_rw_block(mmc, MMC_WRITE_BLOCK, 0xfe, orig[0], &ce0, &de0);
++		if (orig_ok[1])
++			e1 = dwcmshc_rtk_rw_block(mmc, MMC_WRITE_BLOCK, 0xff, orig[1], &ce1, &de1);
++		if ((orig_ok[0] && e0) || (orig_ok[1] && e1))
++			dev_warn(mmc_dev(mmc),
++				 "rtk hs200 restore lba 0xfe/0xff failed: %d/%d cmd %d/%d dat %d/%d\n",
++				 e0, e1, ce0, ce1, de0, de1);
++		else
++			dev_dbg(mmc_dev(mmc),
++				"rtk hs200 restore lba 0xfe/0xff: %d/%d\n", e0, e1);
++		e0 = dwcmshc_rtk_send_status(mmc, &resp);
++		if (e0)
++			dev_warn(mmc_dev(mmc),
++				 "rtk hs200 post-restore cmd13 failed: %d resp=0x%08x\n",
++				 e0, resp);
++	}
++
++	dev_info(mmc_dev(mmc),
++		 "rtk hs200 tuned: tx=%d rx=%d (rx win 0x%08x, tx win 0x%08x)\n",
++		 tx_best, rx_best, rxwin, txwin);
++	kfree(orig[0]);
++	kfree(orig[1]);
++	kfree(wbuf);
++	return 0;
++
++fail:
++	mmc->caps2 &= ~MMC_CAP2_HS200;
++	if (rtk_crt)
++		dwcmshc_rtk_apply_phase(host, orig_tx, orig_rx);
++	kfree(orig[0]);
++	kfree(orig[1]);
++	kfree(wbuf);
++	return -EAGAIN;
++}
++
++static int dwcmshc_rtk_init(struct device *dev, struct sdhci_host *host,
++			    struct dwcmshc_priv *dwc_priv)
++{
++	void __iomem *crt, *m2tmx;
++	u32 val;
++
++	host->mmc->caps2 |= MMC_CAP2_NO_SD | MMC_CAP2_NO_SDIO;
++
++	rtk_vp0 = devm_clk_get_optional(dev, "vp0");
++	rtk_vp1 = devm_clk_get_optional(dev, "vp1");
++	if (IS_ERR(rtk_vp0))
++		rtk_vp0 = NULL;
++	if (IS_ERR(rtk_vp1))
++		rtk_vp1 = NULL;
++
++	rtk_pinctrl = devm_pinctrl_get(dev);
++	if (IS_ERR(rtk_pinctrl)) {
++		rtk_pinctrl = NULL;
++	} else {
++		rtk_pins_hs200 = pinctrl_lookup_state(rtk_pinctrl, "hs200");
++		if (IS_ERR(rtk_pins_hs200))
++			rtk_pins_hs200 = NULL;
++		rtk_pins_hs400 = pinctrl_lookup_state(rtk_pinctrl, "hs400");
++		if (IS_ERR(rtk_pins_hs400))
++			rtk_pins_hs400 = NULL;
++		rtk_pins_tune4 = pinctrl_lookup_state(rtk_pinctrl, "tune4");
++		if (IS_ERR(rtk_pins_tune4))
++			rtk_pins_tune4 = NULL;
++	}
++
++	/* Wrapper: CP=0, L4 gatings off, little-endian AHB, card-stop on */
++	sdhci_writel(host, 0, RTK_SDHCI_CP);
++	val = sdhci_readl(host, RTK_SDHCI_OTHER1);
++	val &= ~(RTK_SDHCI_OTHER1_L4_GATED | RTK_SDHCI_OTHER1_L4_GATE_IP);
++	val |= RTK_SDHCI_OTHER1_CARD_STOP;
++	sdhci_writel(host, val, RTK_SDHCI_OTHER1);
++	sdhci_writel(host, sdhci_readl(host, RTK_SDHCI_AHB) | BIT(2),
++		     RTK_SDHCI_AHB);
++
++	/*
++	 * Vendor dw_mci_setup(): RST_n deasserted, reset output enabled and
++	 * the wrapper told the card is eMMC (affects R1b busy handling).
++	 */
++	sdhci_writeb(host, BIT(3) | BIT(2) | BIT(0), RTK_SDHCI_CTRL_R);
++
++	/* vendor dw_mci_setup(): MSHC_CTRL &= ~SDMMC_CMD_CONFLICT_CHECK */
++	sdhci_writeb(host, sdhci_readb(host, RTK_SDHCI_MSHC_CTRL) & ~BIT(0),
++		     RTK_SDHCI_MSHC_CTRL);
++
++	/* Ungate pll_emmc (gate bit + its write-enable companion bit) */
++	crt = devm_ioremap(dev, RTK_CRT_BASE, 0x1000);
++	if (crt) {
++		rtk_crt = crt;
++		val = readl(crt + RTK_CRT_EMMC_GATE);
++		val |= RTK_CRT_EMMC_GATE_BITS;
++		writel(val, crt + RTK_CRT_EMMC_GATE);
++	}
++
++	/* m2tmx: route the SDMMC wrapper to the SRAM DMA path, not NAND */
++	m2tmx = devm_ioremap(dev, RTK_M2TMX_BASE, 0x1000);
++	if (m2tmx) {
++		val = readl(m2tmx + RTK_M2TMX_DMA_SEL);
++		val |= RTK_M2TMX_SRAM_DMA_SEL;
++		writel(val, m2tmx + RTK_M2TMX_DMA_SEL);
++	}
++
++	return 0;
++}
++
++static void dwcmshc_rtk_reset_cmd_dat(struct sdhci_host *host)
++{
++	u8 rst;
++	int ret;
++
++	sdhci_writeb(host, SDHCI_RESET_CMD | SDHCI_RESET_DATA,
++		     SDHCI_SOFTWARE_RESET);
++	/* Self-clearing; the vendor does not issue commands until it is done */
++	ret = readb_poll_timeout(host->ioaddr + SDHCI_SOFTWARE_RESET, rst,
++				 !(rst & (SDHCI_RESET_CMD | SDHCI_RESET_DATA)),
++				 10, 10000);
++	if (ret) {
++		dev_warn(mmc_dev(host->mmc),
++			 "cmd/dat reset did not complete (0x%02x)\n", rst);
++		sdhci_writeb(host, 0, SDHCI_SOFTWARE_RESET);
++	}
++}
++
++static void dwcmshc_rtk_set_clock(struct sdhci_host *host, unsigned int clock)
++{
++	struct sdhci_pltfm_host *pltfm_host = sdhci_priv(host);
++	u32 ckgen, val, bus;
++	unsigned int div;
++	u16 clk;
++	int ret;
++
++	host->mmc->actual_clock = 0;
++	sdhci_writew(host, 0, SDHCI_CLOCK_CONTROL);
++
++	if (!clock)
++		return;
++
++	/* vendor dw_mci_rtk_set_ios(): gate ciu around rate change */
++	dwcmshc_rtk_ciu_gate(false);
++	udelay(10);
++
++	if (pltfm_host && pltfm_host->clk) {
++		ret = clk_set_rate(pltfm_host->clk, clock);
++		if (!ret)
++			host->max_clk = clk_get_rate(pltfm_host->clk);
++	}
++
++	bus = host->max_clk ? host->max_clk : RTK_SDHCI_BUS_HZ;
++	udelay(60);
++
++	dwcmshc_rtk_ciu_gate(true);
++
++	/* Wait for pll_emmc to report locked */
++	ret = readl_poll_timeout(host->ioaddr + RTK_SDHCI_PLL_STATUS, val,
++				 val & BIT(0), 10, 100000);
++	if (ret)
++		dev_warn(mmc_dev(host->mmc), "pll_emmc not locked\n");
++
++	/* Vendor waits CLK_CTRL_R bits 0|1 == 3 (int en + stable). */
++	sdhci_writew(host, SDHCI_CLOCK_INT_EN, SDHCI_CLOCK_CONTROL);
++	ret = readw_poll_timeout(host->ioaddr + SDHCI_CLOCK_CONTROL, clk,
++				 (clk & (SDHCI_CLOCK_INT_EN |
++					 SDHCI_CLOCK_INT_STABLE)) ==
++					(SDHCI_CLOCK_INT_EN |
++					 SDHCI_CLOCK_INT_STABLE),
++				 10, 100000);
++	if (ret)
++		dev_warn(mmc_dev(host->mmc), "clock %u int not stable (0x%x)\n",
++			 clock, clk);
++
++	dwcmshc_rtk_reset_cmd_dat(host);
++
++	/* Second half of vendor set_ios: program CKGEN divider while gated */
++	dwcmshc_rtk_ciu_gate(false);
++	udelay(6);
++
++	div = DIV_ROUND_UP(bus, clock);
++	ckgen = sdhci_readl(host, RTK_SDHCI_CKGEN_CTL);
++	/*
++	 * Mirror vendor setup_clk_div() exactly: the /1 case only clears
++	 * CRC_CLK_DIV_EN and leaves CLK_INV_DIV_SEL latched from the
++	 * previous /4 selection.
++	 */
++	if (div <= 1) {
++		ckgen &= ~RTK_SDHCI_CKGEN_CRC_CLK_DIV_EN;
++		host->mmc->actual_clock = bus;
++	} else if (div <= 4) {
++		ckgen |= RTK_SDHCI_CKGEN_CLK_INV_DIV_SEL;
++		ckgen |= RTK_SDHCI_CKGEN_CRC_CLK_DIV_EN;
++		host->mmc->actual_clock = bus / 4;
++	} else {
++		ckgen &= ~RTK_SDHCI_CKGEN_CLK_INV_DIV_SEL;
++		ckgen |= RTK_SDHCI_CKGEN_CRC_CLK_DIV_EN;
++		host->mmc->actual_clock = bus / 512;
++	}
++	sdhci_writel(host, ckgen, RTK_SDHCI_CKGEN_CTL);
++	ckgen = sdhci_readl(host, RTK_SDHCI_CKGEN_CTL) & ~BIT(20);
++	sdhci_writel(host, ckgen, RTK_SDHCI_CKGEN_CTL);
++	udelay(6);
++
++	dwcmshc_rtk_ciu_gate(true);
++	udelay(6);
++
++	dev_dbg(mmc_dev(host->mmc),
++		"rtk set_clock %u Hz: div %u ckgen 0x%08x actual %u\n",
++		clock, div, ckgen, host->mmc->actual_clock);
++
++	ret = readl_poll_timeout(host->ioaddr + RTK_SDHCI_PLL_STATUS, val,
++				 val & BIT(0), 10, 100000);
++	if (ret)
++		dev_warn(mmc_dev(host->mmc), "pll_emmc not locked (2)\n");
++
++	ret = readw_poll_timeout(host->ioaddr + SDHCI_CLOCK_CONTROL, clk,
++				 (clk & (SDHCI_CLOCK_INT_EN |
++					 SDHCI_CLOCK_INT_STABLE)) ==
++					(SDHCI_CLOCK_INT_EN |
++					 SDHCI_CLOCK_INT_STABLE),
++				 10, 100000);
++	if (ret)
++		dev_warn(mmc_dev(host->mmc), "clock %u never stabilised (0x%x)\n",
++			 clock, clk);
++
++	dwcmshc_rtk_reset_cmd_dat(host);
++
++	/* Re-latch the FIFO (vendor clears then sets TOP_RST_N_FIFO) */
++	val = sdhci_readl(host, RTK_SDHCI_OTHER1);
++	sdhci_writel(host, val & ~RTK_SDHCI_OTHER1_FIFO_RST_N,
++		     RTK_SDHCI_OTHER1);
++	udelay(10);
++	sdhci_writel(host, val | RTK_SDHCI_OTHER1_FIFO_RST_N,
++		     RTK_SDHCI_OTHER1);
++	udelay(10);
++
++	/* The SDHCI divider stays at /1; CKGEN_CTL does the real division */
++	sdhci_writew(host, SDHCI_CLOCK_INT_EN | SDHCI_CLOCK_CARD_EN,
++		     SDHCI_CLOCK_CONTROL);
++	/* SW_RST_ALL in the core resets MSHC_CTRL; keep conflict check off */
++	sdhci_writeb(host, sdhci_readb(host, RTK_SDHCI_MSHC_CTRL) & ~BIT(0),
++		     RTK_SDHCI_MSHC_CTRL);
++}
++
++static void dwcmshc_rtk_postinit(struct sdhci_host *host,
++				 struct dwcmshc_priv *dwc_priv)
++{
++	/*
++	 * The sdhci core forces MMC_CAP_WAIT_WHILE_BUSY, i.e. R1b busy is
++	 * polled from the DAT0 level bit only.  This wrapper reports DAT0
++	 * busy forever on FLUSH_CACHE, so poll CMD13 status instead, as the
++	 * vendor core does.
++	 */
++	host->mmc->caps &= ~MMC_CAP_WAIT_WHILE_BUSY;
++
++	/*
++	 * mmc_busy_cb() prefers ->card_busy() over CMD13 whenever the op
++	 * exists, so drop it to force status polling (DAT0 busy reporting on
++	 * this wrapper never deasserts for FLUSH_CACHE).
++	 */
++	host->mmc_host_ops.card_busy = NULL;
++
++	/* Realtek wrapper HS400 enhanced-strobe hooks */
++	host->mmc_host_ops.hs400_enhanced_strobe =
++		dwcmshc_rtk_hs400_enhanced_strobe;
++	host->mmc_host_ops.execute_hs400_tuning =
++		dwcmshc_rtk_execute_hs400_tuning;
++
++	{
++		u16 hv = sdhci_readw(host, SDHCI_HOST_VERSION);
++		u16 hc2 = sdhci_readw(host, SDHCI_HOST_CONTROL2);
++		u32 caps = sdhci_readl(host, SDHCI_CAPABILITIES);
++		u32 caps1 = sdhci_readl(host, SDHCI_CAPABILITIES_1);
++
++		dev_info(mmc_dev(host->mmc),
++			 "rtk-mmc: HOST_VERSION=0x%04x host->version=%u HOST_CTRL2=0x%04x caps=0x%08x caps1=0x%08x max_clk=%u caps2=0x%08x\n",
++			 hv, host->version, hc2, caps, caps1, host->max_clk,
++			 host->mmc->caps2);
++		/* vendor init: HOST_CTRL2 = VER4_ENABLE | SIGNALING_EN */
++		sdhci_writew(host, hc2 | SDHCI_CTRL_V4_MODE | SDHCI_CTRL_VDD_180,
++			     SDHCI_HOST_CONTROL2);
++		/* vendor dw_mci_setup() runs after SW_RST_ALL: RST_N_OE|RST_N|CARD_IS_EMMC */
++		sdhci_writeb(host, BIT(3) | BIT(2) | BIT(0), RTK_SDHCI_CTRL_R);
++		/* vendor dw_mci_setup(): MSHC_CTRL &= ~SDMMC_CMD_CONFLICT_CHECK */
++		sdhci_writeb(host,
++			     sdhci_readb(host, RTK_SDHCI_MSHC_CTRL) & ~BIT(0),
++			     RTK_SDHCI_MSHC_CTRL);
++	}
++}
++
++static void dwcmshc_rtk_set_uhs_signaling(struct sdhci_host *host,
++					  unsigned int timing)
++{
++	u16 ctrl_2;
++
++	sdhci_set_uhs_signaling(host, timing);
++	/* vendor dw_mci_setup(): HOST_CTRL2 = VER4_ENABLE | SIGNALING_EN */
++	ctrl_2 = sdhci_readw(host, SDHCI_HOST_CONTROL2);
++	/*
++	 * SDHCI spec uses UHS_MODE_SEL=5 for HS400, but the Realtek wrapper
++	 * (vendor dw_mmc_cqe.c) uses SDMMC_HS400 = 7.
++	 */
++	if (timing == MMC_TIMING_MMC_HS400) {
++		ctrl_2 &= ~SDHCI_CTRL_UHS_MASK;
++		ctrl_2 |= 0x7;
++	}
++	if (!(ctrl_2 & SDHCI_CTRL_V4_MODE)) {
++		ctrl_2 |= SDHCI_CTRL_V4_MODE;
++	}
++	sdhci_writew(host, ctrl_2, SDHCI_HOST_CONTROL2);
++	/*
++	 * The vendor driver never sets SDHCI_CTRL_HISPD (HOST_CONTROL bit 2);
++	 * its high-speed comment is guarded by #if 0 "if using SD card".
++	 * With HISPD set the card stops responding to any command at the
++	 * 197 MHz /1 clock (verified by CMD13).
++	 */
++	{
++		u8 hc = sdhci_readb(host, SDHCI_HOST_CONTROL);
++
++		if (hc & SDHCI_CTRL_HISPD)
++			sdhci_writeb(host, hc & ~SDHCI_CTRL_HISPD,
++				     SDHCI_HOST_CONTROL);
++	}
++}
++
++static const struct sdhci_ops sdhci_dwcmshc_rtk_ops = {
++	.set_clock		= dwcmshc_rtk_set_clock,
++	.set_bus_width		= sdhci_set_bus_width,
++	.set_uhs_signaling	= dwcmshc_rtk_set_uhs_signaling,
++	.get_max_clock		= dwcmshc_get_max_clock,
++	.reset			= sdhci_reset,
++	.adma_write_desc	= dwcmshc_adma_write_desc,
++	.platform_execute_tuning = dwcmshc_rtk_execute_tuning,
++};
++
++static const struct dwcmshc_pltfm_data sdhci_dwcmshc_rtk_pdata = {
++	.pdata = {
++		.ops = &sdhci_dwcmshc_rtk_ops,
++		.quirks = SDHCI_QUIRK_CAP_CLOCK_BASE_BROKEN |
++			  SDHCI_QUIRK_BROKEN_CARD_DETECTION,
++		.quirks2 = SDHCI_QUIRK2_PRESET_VALUE_BROKEN |
++			   SDHCI_QUIRK2_BROKEN_64_BIT_DMA,
++	},
++	.init = dwcmshc_rtk_init,
++	.postinit = dwcmshc_rtk_postinit,
++};
++
+ static const struct sdhci_ops sdhci_dwcmshc_ops = {
+ 	.set_clock		= sdhci_set_clock,
+ 	.set_bus_width		= sdhci_set_bus_width,
+@@ -1343,6 +2264,10 @@ static const struct of_device_id sdhci_dwcmshc_dt_ids[] = {
+ 		.compatible = "rockchip,rk3568-dwcmshc",
+ 		.data = &sdhci_dwcmshc_rk35xx_pdata,
+ 	},
++	{
++		.compatible = "realtek,rtd-dw-cqe-emmc",
++		.data = &sdhci_dwcmshc_rtk_pdata,
++	},
+ 	{
+ 		.compatible = "snps,dwcmshc-sdhci",
+ 		.data = &sdhci_dwcmshc_pdata,
