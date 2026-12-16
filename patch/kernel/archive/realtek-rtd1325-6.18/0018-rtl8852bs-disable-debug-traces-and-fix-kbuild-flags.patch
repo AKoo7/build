@@ -1,0 +1,64 @@
+diff --git a/drivers/net/wireless/realtek/rtl8852bs/Makefile b/drivers/net/wireless/realtek/rtl8852bs/Makefile
+index 884535a..dd8d9fc 100644
+--- a/drivers/net/wireless/realtek/rtl8852bs/Makefile
++++ b/drivers/net/wireless/realtek/rtl8852bs/Makefile
+@@ -844,6 +844,8 @@ obj-$(CONFIG_RTL8852BS) += $(RTKM_MODULE).o
+ endif
+ endif
+ 
++# modern Kbuild ignores EXTRA_CFLAGS; forward them to ccflags-y
++ccflags-y += $(EXTRA_CFLAGS)
+ else
+ 
+ export CONFIG_RTL8852BS = m
+diff --git a/drivers/net/wireless/realtek/rtl8852bs/phl/hal_g6/phy/bb/halbb_dbg.h b/drivers/net/wireless/realtek/rtl8852bs/phl/hal_g6/phy/bb/halbb_dbg.h
+index 1d62931..8069ca2 100644
+--- a/drivers/net/wireless/realtek/rtl8852bs/phl/hal_g6/phy/bb/halbb_dbg.h
++++ b/drivers/net/wireless/realtek/rtl8852bs/phl/hal_g6/phy/bb/halbb_dbg.h
+@@ -47,10 +47,7 @@
+ 				} \
+ 			} while (0)
+ 
+-		#define BB_TRACE1(bb, fmt, ...)     \
+-			do {\
+-				_os_dbgdump("[BB][%d]" fmt, bb->bb_phy_idx, ##__VA_ARGS__);\
+-			} while (0)
++		#define BB_TRACE1(bb, fmt, ...) do { } while (0)
+ 	#else
+ 		#define BB_DBG(bb, comp, fmt, ...)     \
+ 			do {\
+@@ -59,16 +56,10 @@
+ 				} \
+ 			} while (0)
+ 
+-		#define BB_TRACE1(bb, fmt, ...)     \
+-			do {\
+-				_os_dbgdump("[BB]" fmt, ##__VA_ARGS__);\
+-			} while (0)
++		#define BB_TRACE1(bb, fmt, ...) do { } while (0)
+ 	#endif
+ 
+-	#define BB_TRACE(fmt, ...)     \
+-		do {\
+-			_os_dbgdump("[BB]" fmt, ##__VA_ARGS__);\
+-		} while (0)
++	#define BB_TRACE(fmt, ...) do { } while (0)
+ 		
+ 	#define BB_WARNING(fmt, ...)     \
+ 		do {\
+diff --git a/drivers/net/wireless/realtek/rtl8852bs/phl/hal_g6/phy/rf/halrf_dbg.h b/drivers/net/wireless/realtek/rtl8852bs/phl/hal_g6/phy/rf/halrf_dbg.h
+index 518e346..6830761 100644
+--- a/drivers/net/wireless/realtek/rtl8852bs/phl/hal_g6/phy/rf/halrf_dbg.h
++++ b/drivers/net/wireless/realtek/rtl8852bs/phl/hal_g6/phy/rf/halrf_dbg.h
+@@ -38,10 +38,7 @@
+ 				_os_dbgdump("[RF]" fmt, ##__VA_ARGS__);\
+ 		} while (0)
+ 		
+-	#define RF_TRACE(fmt, ...)     \
+-		do {\
+-			_os_dbgdump("[RF]" fmt, ##__VA_ARGS__);\
+-		} while (0)
++	#define RF_TRACE(fmt, ...) do { } while (0)
+ 		
+ 	#define RF_WARNING(fmt, ...)     \
+ 		do {\

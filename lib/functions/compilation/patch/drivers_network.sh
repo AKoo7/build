@@ -446,7 +446,7 @@ driver_rtw88() {
 
 driver_rtl8852bs() {
 	# Wireless driver for Realtek 8852BS SDIO Wireless driver used in BananaPi F3 and Armsom Sige5
-	if linux-version compare "${version}" ge 6.1 && [[ "${LINUXFAMILY}" == spacemit || "${LINUXFAMILY}" == rk35xx || "${LINUXFAMILY}" == rockchip64 ]]; then
+	if linux-version compare "${version}" ge 6.1 && [[ "${LINUXFAMILY}" == spacemit || "${LINUXFAMILY}" == rk35xx || "${LINUXFAMILY}" == rockchip64 || "${LINUXFAMILY}" == realtek-rtd1325 ]]; then
 
 		# Attach to specific commit
 		local rtl8852bs_ver='commit:2a25c17e35d3ec4c833f9aa66dfac0837d567b58' # Commit date: Nov 3rd, 2026 (please update when updating commit ref)
@@ -492,6 +492,10 @@ driver_rtl8852bs() {
 			# For Spacemit devices, add family name here
 			spacemit)
 				sed -i "s/CONFIG_PLATFORM_SPACEMIT = n/CONFIG_PLATFORM_SPACEMIT = y/g" "$kerneldir/drivers/net/wireless/realtek/rtl8852bs/Makefile"
+				;;
+			# For Realtek RTD1325 devices, use the generic Linux platform options
+			realtek-rtd1325)
+				sed -i "s/CONFIG_PLATFORM_I386_PC = n/CONFIG_PLATFORM_I386_PC = y/g" "$kerneldir/drivers/net/wireless/realtek/rtl8852bs/Makefile"
 				;;
 		esac
 		display_alert "Done adding" "Wireless drivers for Realtek 8852BS SDIO chipset ${rtl8852bs_ver}" "info"

@@ -11,7 +11,6 @@ SERIALCON="ttyS0:460800"
 BOOTCONFIG="none"
 BOOT_FDT_FILE="realtek/rtd1325-evb.dtb"
 IMAGE_PARTITION_TABLE="gpt"
-EXTRAWIFI="no"
 
 # Kernel command line. The vendor LK appends root=, bootconfig and initrd=.
 declare -g BOOTIMG_CMDLINE_EXTRA="earlycon=uart8250,mmio32,0x98007800 console=ttyS0,460800 8250.nr_uarts=3 loglevel=7 panic=10"
