@@ -1,0 +1,29 @@
+diff --git a/drivers/gpu/drm/realtek/rtk_drm_rpc.c b/drivers/gpu/drm/realtek/rtk_drm_rpc.c
+index 83d1837..934a767 100644
+--- a/drivers/gpu/drm/realtek/rtk_drm_rpc.c
++++ b/drivers/gpu/drm/realtek/rtk_drm_rpc.c
+@@ -2478,15 +2478,17 @@ int rtk_rpc_init(struct device *dev, struct rtk_rpc_info *rpc_info)
+ 			return -EPROBE_DEFER;
+ 		}
+ 
+-		if (rpc_info->hifi_ept_info) {
+-			drm_ept_init(rpc_info->hifi_ept_info);
+-			rpc_info->vo_in_hifi = 1;
+-		}
+-
++		/* Use the ACPU endpoint for VO whenever it is available.  The HIFI
++		 * endpoint registers early on some boots and cannot service the VO
++		 * video-agent RPCs here (rpc_create_video_agent fails), which leaves
++		 * the DRM master unbound (no fb0).  Fall back to HIFI only if ACPU
++		 * is absent. */
+ 		if (rpc_info->acpu_ept_info) {
+ 			drm_ept_init(rpc_info->acpu_ept_info);
+-			/* The hifi answers the VO RPCs; keep it selected even
+-			 * when the audio ACPU endpoint is also present. */
++			rpc_info->vo_in_hifi = 0;
++		} else if (rpc_info->hifi_ept_info) {
++			drm_ept_init(rpc_info->hifi_ept_info);
++			rpc_info->vo_in_hifi = 1;
+ 		}
+ 
+ 		dev_info(dev, "krpc ept: acpu=%d hifi=%d vo_in_hifi=%d\n",

@@ -1,0 +1,13 @@
+diff --git a/drivers/base/core.c b/drivers/base/core.c
+index 5ba783e..d577c7d 100644
+--- a/drivers/base/core.c
++++ b/drivers/base/core.c
+@@ -1718,7 +1718,7 @@ static void device_links_purge(struct device *dev)
+ #define FW_DEVLINK_FLAGS_RPM		(FW_DEVLINK_FLAGS_ON | \
+ 					 DL_FLAG_PM_RUNTIME)
+ 
+-static u32 fw_devlink_flags = FW_DEVLINK_FLAGS_RPM;
++static u32 fw_devlink_flags = FW_DEVLINK_FLAGS_PERMISSIVE;
+ static int __init fw_devlink_setup(char *arg)
+ {
+ 	if (!arg)
